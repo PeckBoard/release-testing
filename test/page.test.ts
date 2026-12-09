@@ -13,6 +13,7 @@ import { createRunView, runsList } from "../page/view.js";
 import {
   compareLabel,
   createThrottle,
+  filterItems,
   headline,
   keepSelection,
   phaseSteps,
@@ -286,6 +287,16 @@ describe("page helpers", () => {
     expect(startBlockReason({ ...form, model: null }, opts, false)).toBe("Pick a planner model.");
     expect(startBlockReason({ ...form, mode: "branch", target_branch: null }, opts, false)).toBe("Pick the branch to test.");
     expect(startBlockReason(form, opts, false)).toBeNull();
+  });
+
+  it("searches dropdown items by every token, the whole phrase in the label first", () => {
+    const items = [
+      { value: "6d37d55", label: "main @ 6d37d55 — commit 2" },
+      { value: "270aa3f", label: "main @ 270aa3f — commit 3" },
+    ];
+    expect(filterItems(items, "commit 3").map((i: { value: string }) => i.value)).toEqual(["270aa3f", "6d37d55"]);
+    expect(filterItems(items, "270a").map((i: { value: string }) => i.value)).toEqual(["270aa3f"]);
+    expect(filterItems(items, "")).toHaveLength(2);
   });
 
   it("labels compares whether refs are branch names or '<branch> @ <sha>'", () => {

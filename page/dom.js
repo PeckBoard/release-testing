@@ -181,7 +181,9 @@ export function combobox({ items, value, onChange, placeholder, testid, id, disa
   }
   function openList(q) {
     matches = filterItems(items, q);
-    active = matches.findIndex((it) => it.value === cur);
+    // Typing ranks the best match first; an empty query keeps the current
+    // value highlighted.
+    active = String(q || "").trim() ? 0 : matches.findIndex((it) => it.value === cur);
     if (active < 0 && matches.length) active = 0;
     open = true;
     list.hidden = false;

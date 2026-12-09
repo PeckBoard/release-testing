@@ -551,7 +551,9 @@ export function createRunView(actions) {
     const { run, symbols, routes } = data;
     const open = ui.symbolsOpen === null ? !run.mapping_done : ui.symbolsOpen;
     if (symBox.open !== open) symBox.open = open;
-    symSum.textContent = symbols.length ? symbolSummary(symbols, routes.length) : run.phase === "diff" ? "Reading the diff…" : "";
+    const reading = run.phase === "diff" && isLive(run);
+    const noneText = reading ? "Reading the diff…" : isLive(run) ? "No changed symbols reported yet." : "No changed symbols reported.";
+    symSum.textContent = symbols.length ? symbolSummary(symbols, routes.length) : reading ? "Reading the diff…" : "";
     const keep = new Set();
     const order = [];
     for (const s of symbols) {
@@ -568,8 +570,7 @@ export function createRunView(actions) {
       order.push(node);
     }
     for (const id of Array.from(syms.keys())) if (!keep.has(id)) syms.delete(id);
-    if (!symbols.length)
-      order.push(h("div", { class: "dim sym-empty", text: run.phase === "diff" ? "Reading the diff…" : "No changed symbols reported yet." }));
+    if (!symbols.length) order.push(h("div", { class: "dim sym-empty", text: noneText }));
     reconcile(symList, order);
   }
 

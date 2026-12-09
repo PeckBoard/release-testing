@@ -274,8 +274,10 @@ export function clock(t) {
 
 // ── New Run form ─────────────────────────────────────────────────────────────
 
-/** Items matching every whitespace-separated token in label or sub; label
- * prefix matches first. Items are {value, label, sub?}. */
+/** Items matching every whitespace-separated token in label, sub or value.
+ * Ranked: label starts with the query, label contains the whole query, label
+ * starts with the first token, the rest (stable). Items are {value, label,
+ * sub?}. */
 export function filterItems(items, query) {
   const list = items || [];
   const tokens = String(query || "")
@@ -288,11 +290,15 @@ export function filterItems(items, query) {
     return tokens.every((t) => hay.includes(t));
   });
   const first = tokens[0];
-  return hits.sort((a, b) => {
-    const ap = String(a.label || "").toLowerCase().startsWith(first) ? 0 : 1;
-    const bp = String(b.label || "").toLowerCase().startsWith(first) ? 0 : 1;
-    return ap - bp;
-  });
+  const whole = tokens.join(" ");
+  const rank = (it) => {
+    const l = String(it.label || "").toLowerCase();
+    if (l.startsWith(whole)) return 0;
+    if (l.includes(whole)) return 1;
+    if (l.startsWith(first)) return 2;
+    return 3;
+  };
+  return hits.sort((a, b) => rank(a) - rank(b));
 }
 
 export function commitItem(c, ref) {
