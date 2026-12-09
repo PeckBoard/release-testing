@@ -3,13 +3,26 @@
 
 import { skip, allow, cancel, errMsg } from "./verdict";
 import { serveHttp, serveAuthed } from "./http";
-import { PLANNER_TOOLS } from "./tools";
+import { PLANNER_TOOLS, callerSessionId } from "./tools";
+import { SESSION_TOOLS, liveRunIds, onAgentEnded } from "./runs";
+import { getRun, getSessionRunId } from "./store";
+import { WORKTREES_DIR } from "./prompt";
 
 /// The agent-facing tools, keyed by the name declared in the manifest. Each
 /// takes the caller `context` as its second argument; core builds it from the
 /// verified ToolCallContext, so a planner-session guard cannot be forged.
-/// Step 2: the six planner tools; step 3 adds the any-session tools.
-export const TOOLS: Record<string, (args: any, context: any) => any> = { ...PLANNER_TOOLS };
+/// The six planner tools (step 2) and the four any-session tools (step 3).
+export const TOOLS: Record<string, (args: any, context: any) => any> = { ...PLANNER_TOOLS, ...SESSION_TOOLS };
+
+/// Whether this call is the planner's first accepted tool call (its run's
+/// progress counter is still 0). Read before the call runs.
+function isFirstPlannerCall(tool: string, context: any): boolean {
+  if (!PLANNER_TOOLS[tool]) return false;
+  const sid = callerSessionId(context);
+  const runId = sid ? getSessionRunId(sid) : null;
+  const run = runId ? getRun(runId) : null;
+  return !!run && run.session_id === sid && (Number(run.progress_seq) || 0) === 0;
+}
 
 export function dispatch(hook: string, payload: any): string {
   switch (hook) {
@@ -21,8 +34,12 @@ export function dispatch(hook: string, payload: any): string {
       return serveAuthed(payload);
     case "session.agent.ended":
       // A notification: the verdict is ignored host-side. The planner
-      // watchdog (PLAN.md step 3) hooks in here.
-      return allow({ ok: true });
+      // watchdog (PLAN.md, Planner Session).
+      try {
+        return allow(onAgentEnded(payload));
+      } catch (e) {
+        return allow({ ok: false, error: errMsg(e) });
+      }
     default:
       return skip();
   }
@@ -41,7 +58,20 @@ function handleInvoke(payload: any): string {
     return cancel(`release-testing does not provide tool '${tool}'`);
   }
   try {
-    return allow(fn(args, context));
+    const first = isFirstPlannerCall(tool, context);
+    const result = fn(args, context);
+    // Contract rule 1: the first accepted planner call tells the planner
+    // which runs are still live, so it can remove leftover worktrees.
+    if (first && result && typeof result === "object" && !("error" in (result as object))) {
+      return allow({
+        ...(result as object),
+        live_run_ids: liveRunIds(),
+        worktrees_note:
+          `Remove every directory under <repository>/${WORKTREES_DIR}/ whose name is not in ` +
+          "live_run_ids (git worktree prune first), as your system prompt says.",
+      });
+    }
+    return allow(result);
   } catch (e) {
     // A handler error is a normal tool result (the agent sees the message and
     // can correct itself), not a plugin cancel.

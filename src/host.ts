@@ -94,3 +94,39 @@ export function exec(command: string, args: string[], timeoutSecs?: number): Exe
   if (timeoutSecs !== undefined) input.timeout_secs = timeoutSecs;
   return hostCall("peckboard_exec", input) as ExecResult;
 }
+
+// ── Planner sessions (session_orchestrate permission) ───────────────────────
+// Context-free on purpose: they work from a page request, a tool call and
+// inside `session.agent.ended` (the watchdog's nudge), and take the target
+// folder explicitly, so a run may live in any folder.
+
+/// Create a session in an explicit folder; returns its id.
+export function orchestrateCreateSession(input: {
+  folder_id: string;
+  name: string;
+  model: string;
+  system_prompt: string;
+}): string {
+  const result = hostCall("peckboard_orchestrate_create_session", input);
+  const id = result?.session?.id;
+  if (typeof id !== "string" || !id) {
+    throw new Error("session creation returned no session id");
+  }
+  return id;
+}
+
+/// Deliver a user message to a session (starts a turn).
+export function orchestrateSend(sessionId: string, text: string): void {
+  hostCall("peckboard_orchestrate_send", { session_id: sessionId, text });
+}
+
+/// Stop a session's agent process; the transcript stays. Fire-and-forget.
+export function orchestrateTerminate(sessionId: string): void {
+  hostCall("peckboard_orchestrate_terminate", { session_id: sessionId });
+}
+
+/// Whether a session row still exists.
+export function sessionExists(sessionId: string): boolean {
+  const result = hostCall("peckboard_orchestrate_session_state", { session_id: sessionId });
+  return result?.exists === true;
+}

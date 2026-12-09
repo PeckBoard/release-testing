@@ -24,5 +24,9 @@ declare module "extism:host" {
     peckboard_list_folders(ptr: I64): I64;
     peckboard_list_models(ptr: I64): I64;
     peckboard_exec(ptr: I64): I64;
+    peckboard_orchestrate_create_session(ptr: I64): I64;
+    peckboard_orchestrate_send(ptr: I64): I64;
+    peckboard_orchestrate_terminate(ptr: I64): I64;
+    peckboard_orchestrate_session_state(ptr: I64): I64;
   }
 }

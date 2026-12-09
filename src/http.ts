@@ -7,7 +7,9 @@
 
 import { htmlResponse, jsonResponse, errMsg } from "./verdict";
 import { PAGE } from "./page";
-import { pageState, runDetail } from "./state";
+import { pageState, runDetail, runSummary } from "./state";
+import { gitOptions } from "./git";
+import { cancelRun, checkLiveSessions, deleteRun, messageRun, startRun } from "./runs";
 
 export const PAGE_PATH = "/plugin-api/v1/release-testing";
 export const API = "/api/plugin-ui/release-testing";
@@ -51,11 +53,37 @@ export function serveHttp(payload: any): string {
   return htmlResponse(404, "<!doctype html><title>Not found</title><p>Not found.</p>");
 }
 
-type Handler = (body: any, query: string) => unknown;
+type Handler = (body: any, query: string, payload: any) => unknown;
+
+/// The signed-in user core verified for this request.
+function userOf(payload: any): string {
+  const id = payload?.user?.id;
+  return typeof id === "string" && id ? `user:${id}` : "user";
+}
 
 const ROUTES: Record<string, Handler> = {
-  [`GET ${API}/state`]: () => pageState(),
+  [`GET ${API}/state`]: () => pageState(checkLiveSessions),
   [`GET ${API}/run`]: (_body, query) => runDetail(queryParam(query, "id") ?? ""),
+  [`GET ${API}/options`]: (_body, query) =>
+    gitOptions({
+      folder_id: queryParam(query, "folder_id"),
+      repo: queryParam(query, "repo"),
+      worktree: queryParam(query, "worktree"),
+      ref: queryParam(query, "ref"),
+    }),
+  [`POST ${API}/start`]: (body, _q, payload) => ({ run: runSummary(startRun(body ?? {}, userOf(payload))) }),
+  [`POST ${API}/cancel`]: (body) => {
+    cancelRun(body?.id, "the owner");
+    return { ok: true };
+  },
+  [`POST ${API}/delete`]: (body) => {
+    deleteRun(body?.id);
+    return { ok: true };
+  },
+  [`POST ${API}/message`]: (body) => {
+    messageRun(body?.id, body?.text);
+    return { ok: true };
+  },
 };
 
 /// The ui_routes declared in the manifest, derived from ROUTES so the two
@@ -70,7 +98,7 @@ export function serveAuthed(payload: any): string {
   if (!handler) return jsonResponse(404, { error: "not found" });
   try {
     const body = up(payload?.method) === "POST" ? parseBody(str(payload?.body)) : {};
-    return jsonResponse(200, handler(body, str(payload?.query)));
+    return jsonResponse(200, handler(body, str(payload?.query), payload));
   } catch (e) {
     return jsonResponse(400, { error: errMsg(e) });
   }

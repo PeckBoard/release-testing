@@ -53,7 +53,9 @@ export function seedRun(
   const store = docStore();
   store.docs[`runs/${run.id}`] = JSON.parse(JSON.stringify(run));
   if (run.session_id) store.docs[`session_index/${run.session_id}`] = { run_id: run.id };
-  setHandlers({ ...store.handlers, ...extra });
+  // Sessions exist unless a test says otherwise (GET state fails a live run
+  // whose planner session is gone).
+  setHandlers({ peckboard_orchestrate_session_state: () => ({ exists: true }), ...store.handlers, ...extra });
   return { run, docs: store.docs };
 }
 

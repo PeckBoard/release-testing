@@ -15,7 +15,7 @@ Icons on each route show what a test proved: DB, code, gRPC, HTTP, browser, manu
 
 ## Status
 
-Steps 1 and 2 of [docs/PLAN.md](docs/PLAN.md): the plugin installs, adds a "Release Testing" sidebar entry, stores runs, and a run's planner session drives it through six tools (`release_testing_phase`, `release_testing_set_symbols`, `release_testing_trace`, `release_testing_plan_test`, `release_testing_test_result`, `release_testing_finish`) while the plugin derives every route status and the verdict (`src/status.ts`). `GET state` and `GET run?id=` serve the data; starting runs from the page and the run view come in later steps. The designs are in `design/` (open the HTML files in a browser).
+Steps 1 to 3 of [docs/PLAN.md](docs/PLAN.md): the plugin installs, adds a "Release Testing" sidebar entry, stores runs, and a run's planner session drives it through six tools (`release_testing_phase`, `release_testing_set_symbols`, `release_testing_trace`, `release_testing_plan_test`, `release_testing_test_result`, `release_testing_finish`) while the plugin derives every route status and the verdict (`src/status.ts`). `GET options` lists the folder's repositories, worktrees, branches and commits (`src/git.ts`); `POST start` creates the run and its planner session with the prompt and contract in `src/prompt.ts`; cancel, delete, message, the watchdog and the any-session tools (`release_testing_start`, `_list`, `_get`, `_cancel`) are in `src/runs.ts`. `GET state` and `GET run?id=` serve the data. The run view comes in later steps. The designs are in `design/` (open the HTML files in a browser).
 
 ## Build and Test
 
@@ -36,7 +36,7 @@ node peck-plugins/release-testing/scripts/scratch-peckboard.mjs
 ```
 
 The script copies `dist/plugin.wasm` to `<data_dir>/plugins/release-testing.wasm` before boot, starts the server on a random port with a fresh data dir and HOME and `PECKBOARD_NO_RESUME=1`, logs in, completes setup, approves the plugin and registers a sample git repository as a folder. Connection details land in `tmp-rt-scratch/info.json`. Create `tmp-rt-scratch/stop` to stop that server and delete its data; then remove `tmp-rt-scratch/`.
-
+The script copies `dist/plugin.wasm` to `<data_dir>/plugins/release-testing.wasm` before boot, starts the server on a random port with a fresh data dir and HOME and `PECKBOARD_NO_RESUME=1`, logs in, completes setup, approves the plugin and registers a sample git repository as a folder. Connection details land in `tmp-rt-scratch/info.json` (set `RT_SCRATCH_DIR` to use another control directory, so two workers can run scratch servers at once). Create `tmp-rt-scratch/stop` to stop that server and delete its data; then remove `tmp-rt-scratch/`.
 ## Release
 
 Bump `version` in `package.json`, commit, and push a matching tag (`v0.1.0`). `.github/workflows/release.yml` tests, builds and attaches `release-testing.wasm` to the GitHub release and prints its sha256 for the registry entry in `PeckBoard/plugins`.

@@ -4,7 +4,8 @@
 //   node peck-plugins/release-testing/scripts/scratch-peckboard.mjs
 //
 // Env: RT_WASM (default peck-plugins/release-testing/dist/plugin.wasm),
-// RT_BIN (default target/verify/peckboard).
+// RT_BIN (default target/verify/peckboard), RT_SCRATCH_DIR (default
+// tmp-rt-scratch).
 //
 // Starts its own server (fresh data dir + HOME inside the checkout, random
 // high port, PECKBOARD_NO_RESUME=1), installs the plugin by copying the wasm
@@ -17,7 +18,9 @@ import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const root = path.resolve("tmp-rt-scratch");
+// RT_SCRATCH_DIR names the control directory (default tmp-rt-scratch), so two
+// workers can run their own scratch servers at the same time.
+const root = path.resolve(process.env.RT_SCRATCH_DIR || "tmp-rt-scratch");
 const stopFile = path.join(root, "stop");
 fs.mkdirSync(root, { recursive: true });
 fs.rmSync(stopFile, { force: true });

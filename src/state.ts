@@ -21,8 +21,17 @@ export function runSummary(run: Run): RunSummary {
   return { ...rest, counts, verdict: verdict(run, counts) };
 }
 
-export function pageState(): { runs: RunSummary[]; folders: unknown[]; models: unknown[] } {
-  return { runs: listRuns().map(runSummary), folders: listFolders(), models: listModels() };
+/// `check` may update runs in place before they are summarized (the start
+/// flow passes the missing-session check, which fails a live run whose planner
+/// session is gone).
+export function pageState(check?: (runs: Run[]) => void): {
+  runs: RunSummary[];
+  folders: unknown[];
+  models: unknown[];
+} {
+  const runs = listRuns();
+  if (check) check(runs);
+  return { runs: runs.map(runSummary), folders: listFolders(), models: listModels() };
 }
 
 export function runDetail(id: string) {
