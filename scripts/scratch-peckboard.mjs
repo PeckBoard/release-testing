@@ -19,6 +19,7 @@ import path from "node:path";
 
 const root = path.resolve("tmp-rt-scratch");
 const stopFile = path.join(root, "stop");
+fs.mkdirSync(root, { recursive: true });
 fs.rmSync(stopFile, { force: true });
 const D = fs.mkdtempSync(path.resolve("tmp-rt-data-"));
 const HOME = fs.mkdtempSync(path.resolve("tmp-rt-home-"));
