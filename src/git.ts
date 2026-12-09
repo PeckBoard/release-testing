@@ -168,8 +168,9 @@ export function parseLog(out: string): Commit[] {
 
 /// The bounded walk, run as `node -e WALK <root>`. Prints a JSON array of
 /// repository paths (directories whose `.git` is a directory, or a submodule
-/// gitfile). Linked worktrees (other gitfiles) are skipped with everything
-/// below them.
+/// gitfile, and the folder itself whenever it has a `.git`, so a folder that
+/// is a linked worktree is still offered). Other linked worktrees (gitfiles
+/// below the folder) are skipped with everything below them.
 export const WALK = [
   "const fs=require('fs'),p=require('path');",
   "const root=process.argv[1],MAX=3,SKIP=new Set(['node_modules','target','release-testing-worktrees']);",
@@ -179,9 +180,9 @@ export const WALK = [
   " let ents;try{ents=fs.readdirSync(d,{withFileTypes:true})}catch(e){return}",
   " const g=ents.find(e=>e.name==='.git');",
   " if(g){",
-  "  if(g.isDirectory())out.push(d);",
+  "  if(g.isDirectory()||d===root)out.push(d);",
   "  else if(g.isFile()){let t='';try{t=fs.readFileSync(p.join(d,'.git'),'utf8')}catch(e){}",
-  "   if(/[\\\\/]modules[\\\\/]/.test(t))out.push(d);else if(d!==root)return;}",
+  "   if(/[\\\\/]modules[\\\\/]/.test(t))out.push(d);else return;}",
   " }",
   " if(depth>=MAX)return;",
   " for(const e of ents){if(!e.isDirectory()||e.name.startsWith('.')||SKIP.has(e.name))continue;walk(p.join(d,e.name),depth+1)}",

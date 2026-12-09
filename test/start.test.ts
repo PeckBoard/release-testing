@@ -207,6 +207,36 @@ describe("git output parsers", () => {
   it("the repository walk script parses as JavaScript", () => {
     expect(() => new Function(WALK.replace("process.argv[1]", "'/'").replace(/walk\(root,0\);.*$/, ""))).not.toThrow();
   });
+
+  it("the repository walk finds nested repos, keeps a linked-worktree folder, skips linked worktrees and node_modules", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rt-walk-"));
+    try {
+      const mk = (rel: string, gitFile?: string) => {
+        const d = path.join(tmp, rel);
+        fs.mkdirSync(d, { recursive: true });
+        if (gitFile === undefined) fs.mkdirSync(path.join(d, ".git"));
+        else fs.writeFileSync(path.join(d, ".git"), gitFile);
+        return d;
+      };
+      // The folder itself is a linked worktree (gitfile), with a nested repo,
+      // a submodule, a linked worktree below it and a repo in node_modules.
+      const root = mk("root", "gitdir: /x/repo/.git/worktrees/root\n");
+      const nested = mk("root/svc");
+      const sub = mk("root/lib/sub", "gitdir: ../../.git/modules/sub\n");
+      mk("root/wt", "gitdir: /x/repo/.git/worktrees/wt\n");
+      mk("root/wt/inner");
+      mk("root/node_modules/pkg");
+      mk("root/a/b/c/too-deep");
+      const out = JSON.parse(execFileSync(process.execPath, ["-e", WALK, root], { encoding: "utf8" }));
+      expect(out.sort()).toEqual([root, sub, nested].sort());
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("ref and path validation", () => {
