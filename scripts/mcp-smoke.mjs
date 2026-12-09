@@ -134,8 +134,11 @@ if (statusOnly) {
   const s = await tool(user.token, "release_testing_status", { id: "no-such-run" });
   check("release_testing_status answers", /run no-such-run not found/.test(s.error ?? ""), JSON.stringify(s).slice(0, 300));
   const plugins = await api("GET", "/api/plugins");
-  const rt = (plugins.plugins ?? plugins).find?.((p) => p.id === "release-testing");
-  console.log("installed version", rt?.version ?? JSON.stringify(rt).slice(0, 200));
+  const rt = [...(plugins.wasm_plugins ?? []), ...(plugins.plugins ?? [])].find((p) => (p.id ?? p.name) === "release-testing");
+  console.log("installed version", rt?.version ?? "(not found)");
+  if (process.env.RT_EXPECT_VERSION) {
+    check(`installed version is ${process.env.RT_EXPECT_VERSION}`, rt?.version === process.env.RT_EXPECT_VERSION, JSON.stringify(rt ?? null).slice(0, 200));
+  }
   process.exit(failures ? 1 : 0);
 }
 

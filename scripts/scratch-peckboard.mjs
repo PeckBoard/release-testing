@@ -5,7 +5,9 @@
 //
 // Env: RT_WASM (default peck-plugins/release-testing/dist/plugin.wasm),
 // RT_BIN (default target/verify/peckboard), RT_SCRATCH_DIR (default
-// tmp-rt-scratch).
+// tmp-rt-scratch), RT_FROM_REGISTRY=1 (install release-testing from the
+// public plugin registry after boot instead of copying RT_WASM; checks a
+// release the way a user gets it).
 //
 // Starts its own server (fresh data dir + HOME inside the checkout, random
 // high port, PECKBOARD_NO_RESUME=1), installs the plugin by copying the wasm
@@ -27,8 +29,9 @@ fs.rmSync(stopFile, { force: true });
 const D = fs.mkdtempSync(path.resolve("tmp-rt-data-"));
 const HOME = fs.mkdtempSync(path.resolve("tmp-rt-home-"));
 fs.mkdirSync(path.join(D, "plugins"));
+const fromRegistry = process.env.RT_FROM_REGISTRY === "1";
 const wasm = process.env.RT_WASM || "peck-plugins/release-testing/dist/plugin.wasm";
-fs.copyFileSync(wasm, path.join(D, "plugins/release-testing.wasm"));
+if (!fromRegistry) fs.copyFileSync(wasm, path.join(D, "plugins/release-testing.wasm"));
 
 // Sample repository with three commits.
 const repo = path.join(HOME, "proj", "sample");
@@ -119,6 +122,10 @@ try {
   }
   if (!token) throw new Error("login never succeeded");
   await j("POST", "/api/settings/setup/complete", null, token).catch((e) => console.log("setup:", e.message));
+  if (fromRegistry) {
+    const inst = await j("POST", "/api/plugins/registry/install", { id: "release-testing" }, token);
+    console.log("registry install:", JSON.stringify(inst));
+  }
   await j("POST", "/api/plugins/release-testing/approval", { decision: "approve" }, token);
   await new Promise((r) => setTimeout(r, 1500));
   const folder = await j("POST", "/api/folders", { name: "sample", path: repo }, token);

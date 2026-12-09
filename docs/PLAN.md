@@ -244,6 +244,8 @@ Steps 3 and 4 run at the same time. Each of those two workers works in its own g
 
 7. **Any-session MCP tools and release `v0.2.0`** (owner request, 2026-12-09). The tools in Any-Session Tools, vitest for each (happy path on a seeded run, filters, paging and truncation flags, refusals, statuses equal to `GET run`), README Agent Tools, then release `v0.2.0` and its registry entry. Outcome (2026-12-09): `npm test` passes (165 tests); `scripts/mcp-smoke.mjs` on a scratch Peckboard called every tool through core's `/mcp` from an ordinary session (35 checks: options equal to `GET options`, start from the picked options, every read tool equal to `GET run`, every management tool and its refusals, a planner refused management). A scratch session's MCP token works only while its turn runs and the scratch planner model (a mock) ends its turn at once, so the script switches the planner session to `mock:block` and drives the planner tools with that turn's token.
 
+   Released: `v0.2.0` (commit d3c32e4), asset sha256 `aa52392dcaaacfc75fe82d4afc511c852281e87db816440550c853452d812070`, registry entry updated in `PeckBoard/plugins` (commit d08b59f). A fresh scratch Peckboard 0.1.190 (the entry's `min_peckboard`; the checkout's `target/verify/peckboard` is 0.1.181 and is refused) installed it from the public registry (`RT_FROM_REGISTRY=1`): the installed wasm's sha256 equals the entry's, it reports version 0.2.0, and the full `mcp-smoke.mjs` run passed on it.
+
 If a step leaves partial state (a half-written store document, a leftover worktree, a scratch server), the worker removes it before finishing and says so in the card report.
 
 ## Alternatives

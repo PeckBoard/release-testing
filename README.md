@@ -235,6 +235,11 @@ listed and answer (for an install from the registry).
 ## Release
 
 Bump `version` in `package.json`, commit, and push a matching tag (`v0.2.0`).
+To check a published release the way a user gets it, start the scratch server
+with `RT_FROM_REGISTRY=1` (it installs from the public registry instead of
+copying `dist/plugin.wasm`; the binary must meet the entry's `min_peckboard`,
+set `RT_BIN`) and run `RT_EXPECT_VERSION=<version> node
+peck-plugins/release-testing/scripts/mcp-smoke.mjs <info.json> --status-only`.
 `.github/workflows/release.yml` tests, builds and attaches
 `release-testing.wasm` to the GitHub release and prints its sha256 for the
 registry entry in `PeckBoard/plugins`.
