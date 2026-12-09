@@ -137,6 +137,7 @@ function onRoute() {
   route = parseHash();
   runView = null;
   form = null;
+  listKey = null;
   top.hidden = route.view !== "list";
   setError(null);
   loaded = false;
@@ -160,9 +161,16 @@ function showForm() {
   body.replaceChildren(form.el);
 }
 
+// What the list last drew (runs plus the minute, for the ages): a refetch
+// that changed nothing leaves the DOM alone.
+let listKey = null;
+
 function renderList() {
   const focused = document.activeElement && document.activeElement.getAttribute("data-run");
   const runs = state && Array.isArray(state.runs) ? state.runs : [];
+  const key = JSON.stringify(runs) + "|" + Math.floor(Date.now() / 60000);
+  if (key === listKey) return;
+  listKey = key;
   body.replaceChildren(
     h(
       "div",
