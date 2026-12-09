@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { BASE_SHA, TARGET_SHA, callTool, get, ok, refused, seedRun, seedSymbolAndRoute } from "./seed";
+import { BASE_SHA, TARGET_SHA, callTool, get, ok, refused, seedRun, seedSymbolAndRoute, startTracing } from "./seed";
 import { hostCalls } from "./fakeHost";
 import { manifestObject } from "../src/manifest";
 import { PLANNER_TOOLS } from "../src/tools";
@@ -105,12 +105,25 @@ describe("release_testing_phase", () => {
     ok("release_testing_set_symbols", SYMS);
     expect(refused("release_testing_phase", { phase: "test" })).toMatch(/2 symbol\(s\) still queued or tracing \(S1, S2\)/);
     ok("release_testing_trace", { symbol_id: "S1", state: "tracing" });
+    ok("release_testing_trace", { symbol_id: "S2", state: "tracing" });
     ok("release_testing_trace", { symbol_id: "S2", state: "done", routes: [] });
     expect(refused("release_testing_phase", { phase: "test" })).toMatch(/S1/);
     ok("release_testing_trace", { symbol_id: "S1", state: "done", routes: [httpRoute()] });
     const r = ok("release_testing_phase", { phase: "test" });
     expect(r.mapping_done).toBe(true);
     expect(run()).toMatchObject({ phase: "test", mapping_done: true, status: "testing" });
+  });
+
+  it("a note in the current phase is the live line on its own", () => {
+    ok("release_testing_set_symbols", SYMS);
+    startTracing("S1", "S2");
+    ok("release_testing_trace", { symbol_id: "S1", state: "done", routes: [] });
+    ok("release_testing_trace", { symbol_id: "S2", state: "done", routes: [] });
+    ok("release_testing_phase", { phase: "test", note: "2 symbols, no routes" });
+    expect(run().now).toBe("Mapping done: 0 routes. 2 symbols, no routes");
+    ok("release_testing_phase", { phase: "test", note: "Waiting for the owner to approve node --test" });
+    expect(run().now).toBe("Waiting for the owner to approve node --test");
+    expect(activity()[0].text).toBe("Waiting for the owner to approve node --test");
   });
 
   it("abort_reason fails the run", () => {
@@ -179,7 +192,20 @@ describe("release_testing_trace", () => {
     expect(run().phase).toBe("trace");
   });
 
+  it("refuses done for a symbol never reported as tracing, writing nothing", () => {
+    expect(refused("release_testing_trace", { symbol_id: "S1", state: "done", routes: [httpRoute()] })).toMatch(
+      /symbol S1 \(refund\) is still queued: call release_testing_trace with state tracing/,
+    );
+    expect(symbols()[0].state).toBe("queued");
+    expect(docs["routes/run1:R1"]).toBeUndefined();
+    startTracing("S1");
+    ok("release_testing_trace", { symbol_id: "S1", state: "done", routes: [httpRoute()] });
+    // a symbol already done may be reported done again (more routes)
+    ok("release_testing_trace", { symbol_id: "S1", state: "done", routes: [] });
+  });
+
   it("done upserts routes, deduped on key, and links them to the symbol", () => {
+    startTracing("S1", "S2");
     const a = ok("release_testing_trace", {
       symbol_id: "S1",
       state: "done",
@@ -204,6 +230,7 @@ describe("release_testing_trace", () => {
   });
 
   it("empty routes records a symbol with no route", () => {
+    startTracing("S2");
     ok("release_testing_trace", { symbol_id: "S2", state: "done", routes: [] });
     expect(symbols()[1]).toMatchObject({ state: "done", route_ids: [] });
     expect(run().counts).toMatchObject({ symbols_unmapped: 1, symbols_unacked: 1 });
@@ -211,6 +238,7 @@ describe("release_testing_trace", () => {
   });
 
   it("validates routes and enforces the hop limit", () => {
+    startTracing("S1");
     expect(
       refused("release_testing_trace", { symbol_id: "S1", state: "done", routes: [{ ...httpRoute(), entry_kind: "ftp" }] }),
     ).toMatch(/routes\[0\]\.entry_kind must be one of/);
@@ -222,6 +250,7 @@ describe("release_testing_trace", () => {
   });
 
   it("refuses tracing once mapping is finished", () => {
+    startTracing("S1", "S2");
     ok("release_testing_trace", { symbol_id: "S1", state: "done", routes: [] });
     ok("release_testing_trace", { symbol_id: "S2", state: "done", routes: [] });
     ok("release_testing_phase", { phase: "test" });
@@ -254,6 +283,9 @@ describe("tests and results", () => {
     expect(r).toMatchObject({ test_id: "R1.T1", route_id: "R1", route_status: "planned" });
     expect(route("R1").tests[0]).toMatchObject({ state: "planned", proofs: ["http", "db"] });
     expect(run().counts).toMatchObject({ untested: 0, planned: 1 });
+    expect(activity()[0].text).toBe("Planned an api test for R1: refund over HTTP");
+    ok("release_testing_plan_test", { route_id: "R1", kind: "unit", name: "refund unit", proofs: ["code"] });
+    expect(activity()[0].text).toBe("Planned a unit test for R1: refund unit");
   });
 
   it("enforces the per-route test limit", () => {
@@ -395,7 +427,7 @@ describe("GET run and GET state", () => {
       proofs: { db: "passed", code: null, grpc: null, http: "passed", browser: null, manual: null },
     });
     expect(r.json.activity[0].text).toMatch(/^Mapping done: 1 routes/);
-    expect(r.json.activity).toHaveLength(5);
+    expect(r.json.activity).toHaveLength(6);
     expect(r.json.verdict).toEqual({
       ready: true,
       text: "Ready: all 1 routes found are proven",

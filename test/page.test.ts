@@ -605,4 +605,33 @@ describe("New Run form filled by Run again", () => {
     expect(f.el.textContent).toContain("Filled in with the choices of the run you started from.");
     expect(f.el.textContent).not.toMatch(/null/);
   });
+
+describe("New Run form defaults", () => {
+  it("starts in commits mode when the repository has only the default branch", async () => {
+    // @ts-expect-error plain JS page module
+    const { createForm } = await import("../page/form.js");
+    const commits = ["c3", "c2", "c1"].map((s) => ({ sha: s.repeat(20), short: s, subject: s, date: "2026-12-09" }));
+    const api = vi.fn(async () => ({
+      folder: { id: "f1", name: "shop", path: "/w/shop" },
+      repos: [{ path: "/w/shop", name: "." }],
+      repo: "/w/shop",
+      default_branch: "main",
+      worktrees: [{ path: "/w/shop", branch: "main", head: commits[0].sha, main: true }],
+      worktree: "/w/shop",
+      branches: [{ name: "main", sha: commits[0].sha, default: true }],
+      ref: "main",
+      commits,
+      base_commits: commits,
+    }));
+    const f = createForm({
+      api,
+      P: "/p",
+      getState: () => ({ folders: [{ id: "f1", name: "shop", path: "/w/shop" }], models: [{ id: "claude:opus", provider: "claude", account_id: null }] }),
+      onStarted: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    await flush();
+    expect(f.values).toMatchObject({ mode: "commits", base: commits[1].sha, target: commits[0].sha });
+  });
+});
 });

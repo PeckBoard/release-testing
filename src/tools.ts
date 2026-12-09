@@ -234,6 +234,10 @@ export function toolPhase(rawArgs: any, context: any): unknown {
   const phase = reqEnum(args, "phase", PHASES);
   const note = optString(args, "note", LIMITS.name);
   const abort = optString(args, "abort_reason", LIMITS.detail);
+  // After the first call, a note in the phase the run is already in (for
+  // example "waiting for your approval" while testing) is the live line on its
+  // own, not a phase change.
+  const samePhase = run.phase === phase && (run.progress_seq ?? 0) > 0;
 
   if (abort) {
     const text = `Run failed: ${abort}`;
@@ -269,7 +273,7 @@ export function toolPhase(rawArgs: any, context: any): unknown {
     trace: "Tracing routes",
     test: `Mapping done: ${run.counts.routes} routes`,
   };
-  const text = note ? `${names[phase]}. ${note}` : names[phase];
+  const text = note ? (samePhase ? note : `${names[phase]}. ${note}`) : names[phase];
   touch(run, text);
   putRun(run);
   finish(run, text, "info");
@@ -435,6 +439,15 @@ export function toolTrace(rawArgs: any, context: any): unknown {
     return { ok: true, symbol_id: sym.id, state: sym.state };
   }
 
+  // The page shows a symbol as tracing (with a spinner) only if the planner
+  // says so first; going straight from queued to done hides the mapping work.
+  if (sym.state === "queued") {
+    throw new Error(
+      `symbol ${sym.id} (${sym.name}) is still queued: call release_testing_trace with state tracing ` +
+        "before you start tracing it, then state done with its routes",
+    );
+  }
+
   const routesRaw = args.routes === undefined || args.routes === null ? [] : args.routes;
   if (!Array.isArray(routesRaw)) throw new Error("routes must be an array");
   const inputs = routesRaw.map((r: unknown, i: number) => parseRoute(r, `routes[${i}]`));
@@ -536,7 +549,8 @@ export function toolPlanTest(rawArgs: any, context: any): unknown {
   route.tests.push(test);
   const after = routeStatus(route);
   shiftCount(run.counts, before, after);
-  const text = `Planned a ${kind} test for ${route.id}: ${name}`;
+  const article = kind === "integration" || kind === "e2e" || kind === "api" ? "an" : "a";
+  const text = `Planned ${article} ${kind} test for ${route.id}: ${name}`;
   run.last_route_id = route.id;
   touch(run, text);
   assertFits(ROUTES, routeKey(run.id, route.id), route);
@@ -690,7 +704,9 @@ export const PLANNER_TOOL_SCHEMAS = [
       "Tell the Release Testing page which phase the run is in: diff (reading the diff), trace " +
       "(tracing changed symbols to entry points) or test (planning and running tests). Moving to " +
       "test means mapping is finished and is refused while any symbol is still queued or " +
-      "tracing. Pass abort_reason ONLY when the run cannot continue at all; it fails the run." +
+      "tracing. Calling it again with the phase you are already in and a note only updates the " +
+      "page's live line (e.g. that you wait for the owner to approve a command). Pass " +
+      "abort_reason ONLY when the run cannot continue at all; it fails the run." +
       ONLY_PLANNER,
     input_schema: {
       type: "object",
@@ -746,8 +762,9 @@ export const PLANNER_TOOL_SCHEMAS = [
   {
     name: "release_testing_trace",
     description:
-      "Report tracing of one changed symbol. Call with state tracing before you start it, then " +
-      "with state done and every route (entry point → … → the symbol) that reaches it. Routes " +
+      "Report tracing of one changed symbol. Call with state tracing before you start it (state " +
+      "done is refused for a symbol still queued), then with state done and every route " +
+      "(entry point → … → the symbol) that reaches it. Routes " +
       "are deduplicated on key: reporting a key that already exists links the existing route " +
       "(same id) and adds any new hops. Returns the route ids (R1, R2, …) for " +
       "release_testing_plan_test. state done with an empty routes array means no route reaches " +

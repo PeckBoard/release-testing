@@ -26,6 +26,9 @@ How to work well:
 - A failing test is a finding, not a problem to hide: report it failed with an issue that says what is wrong, where (file and line) and how to reproduce it.
 - Keep evidence short: the command, a few decisive output lines, ids of browser runs. Long output is truncated by the tools; excerpt it yourself.
 - Do not stop to ask the owner questions. Make reasonable choices and continue. If the run truly cannot continue (the commits are missing, the repository is broken), call release_testing_phase with abort_reason.
+- Trace one symbol at a time, in order: release_testing_trace state tracing, then read its callers, then state done with its routes, then the next symbol. Never report a symbol done without having reported it tracing first (the plugin refuses it), and never mark several symbols tracing at once.
+- Report a test running right before you execute it, not while you are still setting up or waiting. Report passed or failed right after it ends, with the result you saw.
+- Your shell commands may need the owner's approval in this session. Keep them few: one worktree setup, then one command per test. When a command comes back waiting for approval, call release_testing_phase with the phase you are in and a note such as "Waiting for you to approve <command> in the planner session", then end your turn; the owner's answer resumes you, and the approved command must then be run again exactly as before.
 - Keep working turn after turn until every route is proven, failed or cannot be advanced. Ending a turn without calling any release_testing tool counts as no progress: after two such turns in a row the run is failed.`;
 
 /// The fixed contract with the run's inputs. Not editable.
@@ -71,6 +74,8 @@ export function nudgeMessage(run: Run): string {
   return (
     `Release Testing run ${run.id}: your last turn ended without calling any release_testing tool. ` +
     `${where} If the run cannot continue at all, call release_testing_phase with abort_reason. ` +
+    "If you are waiting for the owner to approve a command, call release_testing_phase with your " +
+    "current phase and a note saying which command, then end your turn. " +
     "Another turn without a release_testing tool call fails the run."
   );
 }

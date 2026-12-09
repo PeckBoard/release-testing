@@ -5,7 +5,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { hostCalls } from "./fakeHost";
-import { BASE_SHA, TARGET_SHA, PLANNER, get, ok, seedRun, seedSymbolAndRoute } from "./seed";
+import { BASE_SHA, TARGET_SHA, PLANNER, get, ok, seedRun, seedSymbolAndRoute, startTracing } from "./seed";
 import { dispatch } from "../src/lib";
 import { API } from "../src/http";
 import { UI_ROUTES } from "../src/http";
@@ -69,6 +69,7 @@ function seedUnmappedLastBlocker(): void {
       { name: "REFUND_LIMIT", file: "src/config.rs", side: "target" },
     ],
   });
+  startTracing("S1", "S2");
   ok("release_testing_trace", {
     symbol_id: "S1",
     state: "done",

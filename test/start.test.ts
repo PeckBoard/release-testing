@@ -443,6 +443,7 @@ describe("cancel, delete, message", () => {
     install();
     docs["runs/run1"] = { ...docs["runs/run1"], status: "mapping", phase: "trace", mapping_done: false };
     ok("release_testing_set_symbols", { base_sha: BASE_SHA, target_sha: TARGET_SHA, symbols: [{ name: "f", file: "a.ts", side: "both" }] });
+    ok("release_testing_trace", { symbol_id: "S1", state: "tracing" });
     ok("release_testing_trace", {
       symbol_id: "S1",
       state: "done",

@@ -89,6 +89,11 @@ export function get(path: string, query = ""): { status: number; json: any } {
   return { status: v.payload.status, json: JSON.parse(v.payload.body) };
 }
 
+/// Report symbols as tracing (the planner must do so before state done).
+export function startTracing(...ids: string[]): void {
+  for (const symbol_id of ids) ok("release_testing_trace", { symbol_id, state: "tracing" });
+}
+
 /// Drive a run from symbols to one traced route: S1 reaches R1.
 export function seedSymbolAndRoute(): void {
   ok("release_testing_set_symbols", {
@@ -96,6 +101,7 @@ export function seedSymbolAndRoute(): void {
     target_sha: TARGET_SHA,
     symbols: [{ name: "refund", file: "src/orders.rs", line: 10, side: "both" }],
   });
+  startTracing("S1");
   ok("release_testing_trace", {
     symbol_id: "S1",
     state: "done",

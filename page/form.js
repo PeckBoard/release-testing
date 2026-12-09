@@ -51,6 +51,9 @@ export function createForm(deps) {
     if (!opts) return;
     const base = opts.base_commits || [];
     const branches = (opts.branches || []).filter((b) => !b.default);
+    // A repository with only the default branch has nothing to compare in
+    // branch mode: start in commits mode unless the user picked a mode.
+    if (form.mode === "branch" && !branches.length && !pre && !form.mode_chosen) form.mode = "commits";
     if (form.mode === "branch") {
       if (!form.target_branch || !branches.some((b) => b.name === form.target_branch)) {
         form.target_branch = opts.ref && opts.ref !== opts.default_branch ? opts.ref : branches[0] ? branches[0].name : null;
@@ -237,6 +240,7 @@ export function createForm(deps) {
           value: form.mode,
           onChange: (v) => {
             form.mode = v;
+            form.mode_chosen = true;
             defaults();
             if (!ensureBranchCommits()) render();
           },
