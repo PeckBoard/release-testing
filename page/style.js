@@ -222,7 +222,8 @@ svg.ic { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
 .symbox[open] .car { transform: rotate(90deg); }
 .syms { margin-top: 8px; }
 .sym {
-  display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  /* The name keeps at least 12em; a long accept reason on the right wraps instead. */
+  display: grid; grid-template-columns: 18px minmax(12em, 1fr) minmax(0, auto); gap: 10px; align-items: center;
   padding: 7px 0 7px 12px; border-top: 1px solid var(--border);
 }
 .sym.queued { opacity: 0.5; }
