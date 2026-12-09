@@ -74,6 +74,8 @@ Open these in a browser; they are self-contained.
 
 Differences the real page must have: the side panel keeps the user's selected route and only follows the planner when a **Follow** toggle is on; there is a runs list as the landing view; form fields are dropdowns, never free text for a value that comes from git or Peckboard.
 
+As built in step 4 (`page/`): hash routes `#/` (runs list), `#/new` (New Run form) and `#/run/<id>` (run view). With nothing selected the side panel shows the first route; step 5 adds the Follow toggle. Below 640 px the six proof columns fold into a row of icons under the route title, so the page never scrolls sideways. In branch mode the form adds a searchable "Branch to test" dropdown (non-default local branches); its choice is sent to `GET options` as `ref`, and the target dropdown lists that branch's commits. Light theme keeps orange stripes, dots and icons at `#ea7a00` and orange text at `#b45309`, so orange never reads as red.
+
 ### Data Model
 
 Store collections. Documents are small and bounded so none can approach the 256 KiB cap.
@@ -161,24 +163,35 @@ JSON under `/api/plugin-ui/release-testing/`. Errors return `400 {error}`.
 - `POST start {folder_id, repo_path, worktree_path, mode, base, target, model}` → `{run}` (a run as in `GET state`). `base` and `target` are branch names or commit shas; `model` is an id from `GET state` `models` (omitted: the strongest Claude model, never Fable). The server resolves base and target to full shas and stores them before the session is created. It enforces the mode: `branch` needs base on the default branch and target a commit that is not on the default branch but is on another branch; `commits` needs both to be commits on the default branch with base an ancestor of target. Unknown fields are refused. Settled in step 3 (`src/runs.ts`): `base_ref` / `target_ref` keep a branch name as given and show a sha as `<branch> @ <short sha>`; `started_by` is `user:<id>` from the page or `session:<id>` from `release_testing_start`. Order: run document and first activity line, then the session (`peckboard_orchestrate_create_session` in the run's folder), then `session_index`, then `session_id` on the run, then the kickoff message (`peckboard_orchestrate_send`). A failure after the run exists leaves it `failed` with the reason in `error` (the page gets `{run}` with that status; the tool gets an error).
 - `POST cancel {id}` → `{ok: true}`: terminates the planner (`peckboard_orchestrate_terminate`) and marks the run `cancelled` (a failed or cancelled run is left as it is). `POST delete {id}` → `{ok: true}`: stops a live planner, then removes the run's documents and its `session_index` entry; the session (its transcript) stays.
 - `POST message {id, text}` → `{ok: true}`: sends the text (at most 4,000 characters) to the planner session and resets `idle_ends`; refused for a failed or cancelled run.
+- `POST ack-symbol {id, symbol_id, reason}` → marks a symbol with no route as accepted.
+- `POST issue-card {id, route_id, project_id}` → creates a Peckboard card from the route's issue.
 
 ### Planner Session
 
 The plugin creates one session per run, named `Release test: <target ref>`, with a system prompt made of a default prompt plus a fixed contract. The contract says:
 
-1. Never change the user's checkout or the chosen worktree. Read the diff with `git diff <base_sha>..<target_sha>`. On the first tool call the plugin returns the ids of runs that are still live; run `git worktree prune` and remove any directory under `release-testing-worktrees/` that belongs to no live run. To read and run code, create a detached worktree at `release-testing-worktrees/<run_id>` inside the repository at the target commit, excluded through `.git/info/exclude`, and remove it before calling `release_testing_finish`.
 1. Never change the user's checkout or the chosen worktree. Read the diff with `git diff <base_sha>..<target_sha>`. On the first tool call the plugin returns the ids of runs that are still live (`live_run_ids` plus a `worktrees_note`, added to the result of the planner's first accepted tool call, the one made while `progress_seq` is 0); run `git worktree prune` and remove any directory under `release-testing-worktrees/` that belongs to no live run. To read and run code, create a detached worktree at `release-testing-worktrees/<run_id>` inside the repository at the target commit, excluded through `.git/info/exclude`, and remove it before calling `release_testing_finish`.
+2. Report the changed symbols first, including symbols the change removed. Then trace each one to every entry point that reaches it. The graphify tools describe whatever the folder's checkout held when its graph was last built, which may not be the target commit: use them as a hint only, and confirm every step of a route by reading the code in the detached worktree at the target commit (and `git show <base_sha>:<file>` for removed code). Report each symbol as `tracing` before starting it and `done` when finished. Move to phase `test` only when every symbol is done.
 3. For each route, plan a test, report it, run it, and report the result with evidence. Prefer an existing test that already covers the route; otherwise write one in the detached worktree, or test by hand against a scratch instance.
 4. Never report `passed` without having run the test in this session.
 5. Call `release_testing_finish` when no more routes can be advanced, and say which are left and why.
 
-Watchdog on `session.agent.ended`: the event does not say what the run did, so compare `runs.progress_seq` with `runs.seq_at_last_end`. If the run is not finished and the counter did not move, increment `idle_ends` and send one nudge; when `idle_ends` reaches 2, fail the run with a clear error. Any progress resets `idle_ends`. Then store the counter in `seq_at_last_end`. The watchdog must not run git: `peckboard_exec` is refused when no request or tool call is in flight.
 Watchdog on `session.agent.ended`: the event does not say what the run did, so compare `runs.progress_seq` with `runs.seq_at_last_end`. If the run is not finished and the counter did not move, increment `idle_ends` and send one nudge; when `idle_ends` reaches 2, fail the run with a clear error. Any progress resets `idle_ends`. Then store the counter in `seq_at_last_end`. The watchdog must not run git: `peckboard_exec` is refused when no request or tool call is in flight. Implemented in `src/runs.ts` (`onAgentEnded`); the prompt, kickoff and nudge texts are in `src/prompt.ts`. The any-session tools (`release_testing_start`, `_list`, `_get`, `_cancel`) are in `src/runs.ts` beside them; `_start` defaults `folder_id` to the caller's folder and is refused to any session that has a `session_index` entry.
+
 Cancel terminates the session, which is fire-and-forget, so the planner cannot be relied on to remove its worktree. Leftover worktrees are removed by the next run's planner (contract rule 1). The run page of a cancelled or failed run says that a worktree may remain and where.
 
 ### Live Updates
 
 The page fetches on load, then refetches on every `plugin-data` event, at most one request per 300 ms during a burst with a final request after the burst ends. It also polls every 5 seconds while the open run is live (or any run on the list is live), and refetches when the event stream reconnects and when the tab becomes visible again. A missed final event must therefore correct itself within 5 seconds.
+
+Settled in step 4 (`page/main.js`, `page/view.js`, `page/util.js`):
+
+- `createThrottle` (`page/util.js`) gives the 300 ms limit with a trailing request; a trigger while a request is in flight queues one more after it.
+- The poll is 5 seconds while the open run, or any listed run, is `mapping` or `testing`, and 30 seconds otherwise. A tab that becomes visible refetches at once.
+- The host forwards only `plugin-data` frames into the iframe (`web/src/hooks/usePluginDataForward.ts`), not the socket's reconnects, so a reconnect is covered by the 5-second poll instead of a reconnect refetch.
+- The New Run form is never refetched: a redraw would wipe what the user picked.
+- The run view is patched in place: route rows, symbols and activity lines are keyed by id and rebuilt only when what they show changed, and only those flash. The selected route, the scroll position, focus, open evidence blocks and running spinners survive a refetch. The runs list is redrawn only when its data (or the minute, for ages) changed.
+- `?rt_events=off` on the app URL (Peckboard forwards the query into the iframe) makes the page ignore `plugin-data`, so the poll fallback can be checked in a real browser as if the event stream were blocked.
 
 ### Execution Steps
 

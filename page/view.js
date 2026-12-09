@@ -4,7 +4,7 @@
 // changed, and only those get the one-shot flash. So the selected route,
 // the scroll position, focus and running spinners survive a redraw.
 
-import { h, icon, proofIcon, spinner } from "./dom.js";
+import { append, h, icon, proofIcon, spinner } from "./dom.js";
 import {
   BUCKETS,
   ENTRY_LABELS,
@@ -453,7 +453,8 @@ export function createRunView(actions) {
         h("b", { class: p.state, "data-phase": p.id, "data-state": p.state }, p.state === "done" ? "✓ " : null, p.label),
       );
     });
-    liveActions.replaceChildren(
+    liveActions.replaceChildren();
+    append(liveActions, [
       run.session_id
         ? h(
             "button",
@@ -475,24 +476,27 @@ export function createRunView(actions) {
               class: "btn" + (confirmDelete ? " danger" : ""),
               type: "button",
               testid: "rt-delete",
-              onclick: () => {
+              // Two clicks delete; the button changes in place (a repaint
+              // here would drop focus and fire blur mid-click).
+              onclick: (e) => {
+                const btn = e.currentTarget;
                 if (!confirmDelete) {
                   confirmDelete = true;
-                  paintHead();
+                  btn.textContent = "Click again to delete";
+                  btn.classList.add("danger");
                   return;
                 }
                 actions.onDelete(run.id);
               },
-              onblur: () => {
-                if (confirmDelete) {
-                  confirmDelete = false;
-                  paintHead();
-                }
+              onblur: (e) => {
+                confirmDelete = false;
+                e.currentTarget.textContent = "Delete run";
+                e.currentTarget.classList.remove("danger");
               },
             },
             confirmDelete ? "Click again to delete" : "Delete run",
           ),
-    );
+    ]);
     const notes = [];
     if (run.status === "failed")
       notes.push(h("div", { class: "err", role: "alert", testid: "rt-run-error" }, h("b", { text: "Run failed. " }), run.error || ""));
@@ -632,7 +636,8 @@ export function createRunView(actions) {
     );
     const sameRoute = detailKey && r && detailKey.startsWith(r.id + "#");
     detailKey = key;
-    detail.replaceChildren(...detailPanel(r));
+    detail.replaceChildren();
+    append(detail, detailPanel(r));
     if (sameRoute)
       for (const t of detail.querySelectorAll(".test")) {
         if (openEv.has(t.getAttribute("data-t"))) {

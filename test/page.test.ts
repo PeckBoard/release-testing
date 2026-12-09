@@ -134,6 +134,22 @@ describe("run view", () => {
     expect(panel.querySelector('[data-testid="rt-detail-issue"]')!.textContent).toContain("Duplicate ledger row");
     expect(panel.querySelector('[data-testid="rt-detail-status"]')!.textContent).toBe("Issue found");
     expect(panel.querySelectorAll(".step.changed").length).toBe(1);
+    // optional parts left out never render as text (e.g. "null")
+    expect(v.el.textContent).not.toMatch(/null|undefined/);
+
+    // a stopped run offers Delete, which asks for a second click first
+    const onDelete = vi.fn();
+    const s = createRunView({ ...actions(), onDelete });
+    document.body.replaceChildren(s.el);
+    s.update(detail([], [], { status: "cancelled", session_id: null }));
+    expect(s.el.querySelector('[data-testid="rt-open-session"]')).toBeNull();
+    expect(s.el.querySelector(".live")!.textContent).not.toContain("null");
+    const del = s.el.querySelector<HTMLButtonElement>('[data-testid="rt-delete"]')!;
+    del.click();
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(del.textContent).toBe("Click again to delete");
+    del.click();
+    expect(onDelete).toHaveBeenCalledWith("run1");
   });
 
   it("says Mapping while mapping, shows tracing symbols, and folds the symbols when mapping ends", () => {
