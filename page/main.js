@@ -2,13 +2,27 @@
 // (opaque origin, no auth token): all data flows through the parent-proxied
 // postMessage fetch bridge (see peckboard/web/src/components/PluginFullPage.tsx).
 //
-// Scaffold: the title and the runs list's empty state. PLAN.md step 4 adds
-// the runs list, the New Run form and the run view. All user and agent
-// strings are rendered with textContent.
+// Hash routes: `#/` runs list, `#/new` New Run form, `#/run/<id>` run view.
+// Live updates (PLAN.md, Live Updates): refetch on every `plugin-data` event,
+// at most one request per 300 ms with a final one after a burst; poll every
+// 5 s while something is live; refetch when the tab becomes visible again.
+// All user and agent strings are rendered with textContent.
 
 import { CSS } from "./style.js";
+import { h, icon } from "./dom.js";
+import { createForm } from "./form.js";
+import { createThrottle, isLive } from "./util.js";
+import { createRunView, runsList } from "./view.js";
 
 const P = "/api/plugin-ui/release-testing";
+const LIVE_POLL_MS = 5000;
+const IDLE_POLL_MS = 30000;
+const RETRY_MS = 1000;
+const THROTTLE_MS = 300;
+// `?rt_events=off` ignores `plugin-data` events, so the poll fallback can be
+// checked in a real browser as if the event stream were blocked (PLAN.md,
+// Live Updates). PluginFullPage forwards the app URL's query to the page.
+const EVENTS_OFF = new URLSearchParams(window.location.search).get("rt_events") === "off";
 
 // ── theme ────────────────────────────────────────────────────────────────────
 
@@ -23,7 +37,6 @@ const mediaDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: 
 
 const pending = new Map();
 let seq = 0;
-let eventTimer = null;
 window.addEventListener("message", (e) => {
   const m = e.data;
   if (!m) return;
@@ -32,16 +45,14 @@ window.addEventListener("message", (e) => {
     pending.delete(m.requestId);
     cb(m);
   } else if (m.type === "plugin-ui-event" && m.event === "plugin-data") {
-    // The host forwards "your data changed" pings (collection name only);
-    // refetch, debounced because writes arrive in bursts.
-    clearTimeout(eventTimer);
-    eventTimer = setTimeout(refresh, 250);
+    // "Your data changed" (collection name only): refetch what is on screen.
+    if (!EVENTS_OFF) throttle.trigger();
   }
 });
 
 // The host can drop a request posted before its listener is attached (seen on
 // a direct page load), so a request with no answer fails after a timeout and
-// the caller retries: short while the first state load is outstanding.
+// the caller retries: short while the first load is outstanding.
 const FIRST_LOAD_TIMEOUT_MS = 2000;
 const REQUEST_TIMEOUT_MS = 8000;
 
@@ -66,139 +77,178 @@ function api(method, path, body, timeoutMs) {
       else reject(new Error((data && data.error) || "request failed (HTTP " + m.status + ")"));
     });
     parent.postMessage(
-      {
-        type: "plugin-ui-fetch",
-        requestId,
-        method,
-        path,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      },
+      { type: "plugin-ui-fetch", requestId, method, path, body: body === undefined ? undefined : JSON.stringify(body) },
       "*",
     );
   });
 }
 
-// ── DOM helpers ──────────────────────────────────────────────────────────────
-
-function h(tag, props, ...kids) {
-  const n = document.createElement(tag);
-  if (props) {
-    for (const k of Object.keys(props)) {
-      const v = props[k];
-      if (v === null || v === undefined || v === false) continue;
-      if (k === "class") n.className = v;
-      else if (k === "text") n.textContent = v;
-      else if (k === "testid") n.setAttribute("data-testid", v);
-      else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? "" : String(v));
-    }
-  }
-  for (const c of kids.flat(Infinity)) {
-    if (c === null || c === undefined || c === false) continue;
-    n.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
-  }
-  return n;
+// Ask the host app to open a session tab (PluginFullPage re-dispatches this
+// as `peckboard:open-session`; the iframe cannot navigate the app itself).
+function openSession(id) {
+  if (id) parent.postMessage({ type: "plugin-ui-open-session", sessionId: String(id) }, "*");
 }
 
-// Static, trusted markup only (lucide icon paths); data never goes here.
-const ICON_SHIELD =
-  '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 ' +
-  "1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/>" +
-  '<path d="m9 12 2 2 4-4"/>';
-
-function icon(paths, cls) {
-  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  s.setAttribute("viewBox", "0 0 24 24");
-  s.setAttribute("fill", "none");
-  s.setAttribute("stroke", "currentColor");
-  s.setAttribute("stroke-width", "2");
-  s.setAttribute("stroke-linecap", "round");
-  s.setAttribute("stroke-linejoin", "round");
-  s.setAttribute("class", cls || "ic");
-  s.setAttribute("aria-hidden", "true");
-  s.innerHTML = paths;
-  return s;
-}
-
-// ── render ───────────────────────────────────────────────────────────────────
+// ── routing and state ────────────────────────────────────────────────────────
 
 const style = document.createElement("style");
 style.textContent = CSS;
 document.head.appendChild(style);
 
 const app = document.getElementById("app");
-let state = null;
-let error = null;
+const errBox = h("div", { class: "err", role: "alert", testid: "rt-error" });
+errBox.hidden = true;
+const body = h("div", { class: "body" });
+const top = h(
+  "header",
+  { class: "top" },
+  h("h1", { text: "Release Testing" }),
+  h("span", { class: "sub", text: "Is this commit safe for production?" }),
+);
+app.replaceChildren(h("div", { class: "page" }, top, errBox, body));
 
-function emptyState() {
-  return h(
-    "div",
-    { class: "empty", testid: "rt-empty" },
-    icon(ICON_SHIELD, "big"),
-    h("h2", { text: "No runs yet" }),
-    h("p", {
-      text:
-        "A run maps every code route a commit changes and tracks a test for each, " +
-        "so you can judge whether the commit may go to production.",
-    }),
-    h(
-      "div",
-      { class: "legend" },
-      h("span", null, h("i", { class: "dot red" }), "No test"),
-      h("span", null, h("i", { class: "dot orange" }), "Test planned"),
-      h("span", null, h("i", { class: "dot green" }), "Proven"),
-      h("span", null, h("i", { class: "dot blue" }), "Issue found"),
-    ),
-  );
-}
-
-function render() {
-  const runs = state && Array.isArray(state.runs) ? state.runs : [];
-  const page = h(
-    "div",
-    { class: "page" },
-    h(
-      "header",
-      { class: "head" },
-      h("h1", { text: "Release Testing" }),
-      h("span", { class: "sub", text: "Is this commit safe for production?" }),
-    ),
-    error ? h("div", { class: "err", role: "alert", text: error }) : null,
-    state === null
-      ? error
-        ? null
-        : h("div", { class: "loading", text: "Loading…" })
-      : runs.length === 0
-        ? emptyState()
-        : h("p", { class: "sub", text: runs.length + " runs" }),
-  );
-  app.replaceChildren(page);
-}
-
-// Live updates come from `plugin-data` pings; this slow poll only covers a
-// missed ping. A failed load retries after a second; an unanswered request is
-// only shown as an error once it keeps failing.
-const SAFETY_POLL_MS = 30000;
-const RETRY_MS = 1000;
-const QUIET_TIMEOUTS = 3;
+let state = null; // last GET state
+let route = parseHash();
+let runView = null; // createRunView() for route.run
+let form = null;
 let pollTimer = null;
 let timeouts = 0;
+let loaded = false;
+
+function parseHash() {
+  const hsh = window.location.hash.replace(/^#\/?/, "");
+  if (hsh === "new") return { view: "new" };
+  const m = /^run\/(.+)$/.exec(hsh);
+  if (m) return { view: "run", id: decodeURIComponent(m[1]) };
+  return { view: "list" };
+}
+
+function go(hash) {
+  if (window.location.hash === hash) onRoute();
+  else window.location.hash = hash;
+}
+
+function setError(msg) {
+  errBox.textContent = msg || "";
+  errBox.hidden = !msg;
+}
+
+function onRoute() {
+  route = parseHash();
+  runView = null;
+  form = null;
+  top.hidden = route.view !== "list";
+  setError(null);
+  loaded = false;
+  if (route.view === "new") {
+    if (state) showForm();
+    else body.replaceChildren(h("div", { class: "loading", text: "Loading…" }));
+  } else body.replaceChildren(h("div", { class: "loading", text: "Loading…" }));
+  throttle.cancel();
+  refresh();
+}
+window.addEventListener("hashchange", onRoute);
+
+function showForm() {
+  form = createForm({
+    api,
+    P,
+    getState: () => state,
+    onStarted: (id) => go("#/run/" + encodeURIComponent(id)),
+    onCancel: () => go("#/"),
+  });
+  body.replaceChildren(form.el);
+}
+
+function renderList() {
+  const focused = document.activeElement && document.activeElement.getAttribute("data-run");
+  const runs = state && Array.isArray(state.runs) ? state.runs : [];
+  body.replaceChildren(
+    h(
+      "div",
+      { class: "list-head" },
+      h("h2", { text: "Runs" }),
+      h("button", { class: "btn pri", type: "button", testid: "rt-new", onclick: () => go("#/new") }, icon("plus"), "New Run"),
+    ),
+    runsList(runs, Date.now(), (id) => go("#/run/" + encodeURIComponent(id)), () => go("#/new")),
+  );
+  if (focused) {
+    const again = body.querySelector('[data-run="' + window.CSS.escape(focused) + '"]');
+    if (again) again.focus();
+  }
+}
+
+/** Is anything on screen still changing? Drives the 5 s poll. */
+function anyLive() {
+  if (route.view === "run") return !!(runView && runView.live);
+  if (route.view === "list") return !!(state && Array.isArray(state.runs) && state.runs.some(isLive));
+  return false;
+}
 
 async function refresh() {
   clearTimeout(pollTimer);
-  let next = SAFETY_POLL_MS;
+  const my = route;
+  let next = IDLE_POLL_MS;
   try {
-    state = await api("GET", P + "/state", undefined, state === null ? FIRST_LOAD_TIMEOUT_MS : undefined);
-    error = null;
+    const firstTimeout = loaded ? undefined : FIRST_LOAD_TIMEOUT_MS;
+    if (my.view === "run") {
+      const data = await api("GET", P + "/run?id=" + encodeURIComponent(my.id), undefined, firstTimeout);
+      if (route !== my) return;
+      if (!runView) {
+        runView = createRunView({
+          onBack: () => go("#/"),
+          onOpenSession: openSession,
+          onCancel: (id) => action("cancel", id),
+          onDelete: (id) => action("delete", id).then((ok) => ok && go("#/")),
+        });
+        body.replaceChildren(runView.el);
+      }
+      runView.update(data);
+      runView.live = isLive(data.run);
+    } else {
+      const s = await api("GET", P + "/state", undefined, firstTimeout);
+      if (route !== my) return;
+      state = s;
+      if (my.view === "list") renderList();
+      else if (!form) showForm();
+    }
+    loaded = true;
     timeouts = 0;
+    setError(null);
+    if (anyLive()) next = LIVE_POLL_MS;
   } catch (e) {
+    if (route !== my) return;
     next = RETRY_MS;
     if (e && e.timeout) timeouts++;
-    if (!(e && e.timeout) || timeouts >= QUIET_TIMEOUTS) error = String((e && e.message) || e);
+    if (!(e && e.timeout) || timeouts >= 3) {
+      setError(String((e && e.message) || e));
+      if (!(e && e.timeout)) next = LIVE_POLL_MS;
+      if (!loaded && my.view === "run") body.replaceChildren(backToList());
+    }
   }
-  render();
-  pollTimer = setTimeout(refresh, next);
+  // The form is not refetched: a redraw would wipe what the user picked.
+  if (route === my && my.view !== "new") pollTimer = setTimeout(() => throttle.trigger(), next);
 }
 
-render();
-refresh();
+function backToList() {
+  return h("button", { class: "linkbtn", type: "button", onclick: () => go("#/") }, icon("back"), "All runs");
+}
+
+async function action(kind, id) {
+  try {
+    await api("POST", P + "/" + kind, { id });
+    throttle.trigger();
+    return true;
+  } catch (e) {
+    setError(String((e && e.message) || e));
+    return false;
+  }
+}
+
+const throttle = createThrottle(() => (route.view === "new" && state ? undefined : refresh()), THROTTLE_MS);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") throttle.trigger();
+});
+
+onRoute();
