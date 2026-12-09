@@ -393,6 +393,8 @@ describe("release_testing_finish", () => {
     expect(r.status).toBe("idle");
     expect(r.verdict).toBe("Not ready");
     expect(run()).toMatchObject({ status: "idle", summary: "R1 left untested: no test environment" });
+    expect(run().now).toBe("Planner finished; its summary is below");
+    expect(activity()[0].text).toBe("Finished: R1 left untested: no test environment");
     expect(get("run", "id=run1").json.verdict).toEqual(before);
     ok("release_testing_plan_test", { route_id: "R1", kind: "unit", name: "t", proofs: ["code"] });
     expect(run().status).toBe("testing");

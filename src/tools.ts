@@ -672,6 +672,9 @@ export function toolFinish(rawArgs: any, context: any): unknown {
   const summary = reqString(args, "summary", LIMITS.detail);
   const text = `Finished: ${summary}`;
   touch(run, text);
+  // The page prints the summary in full under the live strip; the live line
+  // only says the planner is done.
+  run.now = "Planner finished; its summary is below";
   run.status = "idle";
   run.summary = summary;
   assertFits(RUNS, run.id, run);
