@@ -182,7 +182,7 @@ function routeRow(r, prev, onSelect) {
           (ENTRY_LABELS[r.entry_kind] || r.entry_kind) +
           " · " +
           (r.hops || []).length +
-          " steps, " +
+          ((r.hops || []).length === 1 ? " step, " : " steps, ") +
           changedHops(r) +
           " changed",
       }),
