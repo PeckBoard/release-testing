@@ -1,15 +1,42 @@
-// Page state. Scaffold only: `GET state` lists the runs stored so far (none
-// until the start flow exists) plus the folders and models the New Run form
-// will offer. PLAN.md step 2 fills in the data model and status rules.
+// Read side for the page (PLAN.md, HTTP Routes): `GET state` and `GET run`.
+// Shapes frozen by step 2; a worker who changes one updates PLAN.md first.
+//
+//   GET state  → { runs, folders, models }
+//     runs: newest first; each run document without route_ids, plus its
+//     verdict from the stored counts. Never reads routes, symbols or activity.
+//   GET run?id= → { run, symbols, routes, activity, verdict }
+//     run.counts recomputed from the documents; routes carry `status` and
+//     `proofs` (proof kind → worst test state or null); activity newest first.
 
-import { listFolders, listModels, storeList } from "./host";
+import { listFolders, listModels } from "./host";
+import { getActivity, getRun, getSymbols, listRoutes, listRuns } from "./store";
+import { routeView, statusCounts, verdict } from "./status";
+import { type Run, type Verdict, emptyCounts } from "./types";
 
-export const RUNS = "runs";
+export type RunSummary = Omit<Run, "route_ids"> & { verdict: Verdict };
 
-export function pageState(): { runs: any[]; folders: unknown[]; models: unknown[] } {
-  const runs = storeList(RUNS)
-    .map((item) => item.value)
-    .filter((run) => run && typeof run === "object")
-    .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
-  return { runs, folders: listFolders(), models: listModels() };
+export function runSummary(run: Run): RunSummary {
+  const { route_ids: _ids, ...rest } = run;
+  const counts = run.counts ?? emptyCounts();
+  return { ...rest, counts, verdict: verdict(run, counts) };
+}
+
+export function pageState(): { runs: RunSummary[]; folders: unknown[]; models: unknown[] } {
+  return { runs: listRuns().map(runSummary), folders: listFolders(), models: listModels() };
+}
+
+export function runDetail(id: string) {
+  if (!id) throw new Error("id is required");
+  const run = getRun(id);
+  if (!run) throw new Error(`run ${id} not found`);
+  const routes = listRoutes(run);
+  const symbols = getSymbols(id) ?? [];
+  const counts = statusCounts(routes, symbols);
+  return {
+    run: { ...run, counts },
+    symbols,
+    routes: routes.map(routeView),
+    activity: getActivity(id),
+    verdict: verdict(run, counts),
+  };
 }

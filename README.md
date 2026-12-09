@@ -15,7 +15,7 @@ Icons on each route show what a test proved: DB, code, gRPC, HTTP, browser, manu
 
 ## Status
 
-Scaffold (PLAN.md step 1): the plugin installs, adds a "Release Testing" sidebar entry and shows an empty runs list. The build plan is in [docs/PLAN.md](docs/PLAN.md) and the designs are in `design/` (open the HTML files in a browser).
+Steps 1 and 2 of [docs/PLAN.md](docs/PLAN.md): the plugin installs, adds a "Release Testing" sidebar entry, stores runs, and a run's planner session drives it through six tools (`release_testing_phase`, `release_testing_set_symbols`, `release_testing_trace`, `release_testing_plan_test`, `release_testing_test_result`, `release_testing_finish`) while the plugin derives every route status and the verdict (`src/status.ts`). `GET state` and `GET run?id=` serve the data; starting runs from the page and the run view come in later steps. The designs are in `design/` (open the HTML files in a browser).
 
 ## Build and Test
 

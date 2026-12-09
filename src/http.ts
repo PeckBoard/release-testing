@@ -7,7 +7,7 @@
 
 import { htmlResponse, jsonResponse, errMsg } from "./verdict";
 import { PAGE } from "./page";
-import { pageState } from "./state";
+import { pageState, runDetail } from "./state";
 
 export const PAGE_PATH = "/plugin-api/v1/release-testing";
 export const API = "/api/plugin-ui/release-testing";
@@ -55,6 +55,7 @@ type Handler = (body: any, query: string) => unknown;
 
 const ROUTES: Record<string, Handler> = {
   [`GET ${API}/state`]: () => pageState(),
+  [`GET ${API}/run`]: (_body, query) => runDetail(queryParam(query, "id") ?? ""),
 };
 
 /// The ui_routes declared in the manifest, derived from ROUTES so the two

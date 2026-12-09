@@ -3,12 +3,13 @@
 
 import { skip, allow, cancel, errMsg } from "./verdict";
 import { serveHttp, serveAuthed } from "./http";
+import { PLANNER_TOOLS } from "./tools";
 
 /// The agent-facing tools, keyed by the name declared in the manifest. Each
 /// takes the caller `context` as its second argument; core builds it from the
 /// verified ToolCallContext, so a planner-session guard cannot be forged.
-/// Empty in the scaffold; PLAN.md steps 2 and 3 add the tools.
-export const TOOLS: Record<string, (args: any, context: any) => any> = {};
+/// Step 2: the six planner tools; step 3 adds the any-session tools.
+export const TOOLS: Record<string, (args: any, context: any) => any> = { ...PLANNER_TOOLS };
 
 export function dispatch(hook: string, payload: any): string {
   switch (hook) {

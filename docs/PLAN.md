@@ -80,17 +80,22 @@ Store collections. Documents are small and bounded so none can approach the 256 
 
 | Collection | Key | Content |
 | --- | --- | --- |
-| `runs` | run id | `id, folder_id, repo_path, worktree_path, mode (branch or commits), base_ref, base_sha, target_ref, target_sha, model, session_id, started_by, status (mapping, testing, idle, failed, cancelled), phase (diff, trace, test), mapping_done, now, error, progress_seq, seq_at_last_end, idle_ends, route_ids[], counts, created_at, updated_at` |
-| `symbols` | run id | `items[]`: `id, name, file, line, side (base, target or both), state (queued, tracing, done), route_ids[], acknowledged {reason, at}`; at most 400 symbols |
-| `routes` | `<run id>:<route id>` | one route: `id (R1…), key, entry_kind, title, hops[] {name, file, line, changed}, tests[], issue {summary, detail, file, line}` |
-| `activity` | run id | newest 200 of `{at, text, status}` |
+| `runs` | run id | `id, folder_id, repo_path, worktree_path, mode (branch or commits), base_ref, base_sha, target_ref, target_sha, model, session_id, started_by, status (mapping, testing, idle, failed, cancelled), phase (diff, trace, test), mapping_done, now, error, summary, progress_seq, seq_at_last_end, idle_ends, route_ids[], counts, created_at, updated_at` |
+| `symbols` | run id | `items[]`: `id (S1…), name, file, line, side (base, target or both), state (queued, tracing, done), route_ids[], acknowledged {reason, at} or null`; at most 400 symbols |
+| `routes` | `<run id>:<route id>` | one route: `id (R1…), key, entry_kind, title, hops[] {name, file, line, changed}, tests[], issue {summary, detail, file, line} or null` |
+| `activity` | run id | newest 200 of `{at, text, status}`, newest first |
 | `session_index` | session id | `{run_id}` |
+| `route_keys` | run id | `{keys: {<route key>: <route id>}}`, so `release_testing_trace` dedupes on `key` without reading every route document (added in step 2) |
 
-Bounds, enforced in validation with an error that names the limit: 400 symbols per run, 300 routes per run, 30 hops per route, 20 tests per route, evidence and issue detail 4,000 characters each, names and titles 300 characters, one activity line 300 characters.
+Bounds, enforced in validation with an error that names the limit: 400 symbols per run, 300 routes per run, 30 hops per route, 20 tests per route, evidence, issue detail, `abort_reason` and the finish summary 4,000 characters each, a test's `command` 2,000 characters, names, titles, keys, file paths, notes and issue summaries 300 characters, one activity line 300 characters (generated lines are clipped, not rejected).
 
-Write order, so a failure between two writes never leaves a dangling reference: write the route document first, then add its id to `runs.route_ids` and to the symbol. Readers skip a listed route id whose document is missing. Delete removes route documents first and the run document last. `GET state` reads only `runs` (counts are kept on the run document), never the `routes` collection.
+Document size (settled in step 2): besides the field bounds, `src/store.ts` serializes every document and refuses it above 250,000 UTF-8 bytes (core's cap is 262,144) with an error naming the collection, key, size and limit. Each tool builds and size-checks every document it will write before writing any, so a refused call writes nothing. The field bounds keep an ASCII route well under the budget (about 155 KB at every maximum); only multi-byte text at the limits can reach it, and then the planner gets the error and shortens the text. The activity writer drops the oldest lines until its document fits.
 
-A test is `{id, kind (unit, integration, e2e, browser, api, manual), name, command, proofs[], state (planned, running, passed, failed), evidence, finished_at}`. Proof kinds: `db, code, grpc, http, browser, manual`. Entry kinds: `http, grpc, browser, job, webhook, cli, migration, event, other`.
+`counts` on the run: `{routes, untested, planned, running, proven, issue, symbols, symbols_pending (queued or tracing), symbols_unmapped (done, no route), symbols_unacked (done, no route, not accepted)}`. The tools keep it up to date incrementally; `GET run` recomputes it from the documents.
+
+Write order, so a failure between two writes never leaves a dangling reference: write the route document first, then add its id to `runs.route_ids` and to the symbol. Readers skip a listed route id whose document is missing. Delete removes route documents first and the run document last (`deleteRunDocs` in `src/store.ts`). `GET state` reads only `runs` (counts are kept on the run document), never the `routes` collection.
+
+A test is `{id ("<route id>.T<n>", e.g. R3.T1), kind (unit, integration, e2e, browser, api, manual), name, command, proofs[], state (planned, running, passed, failed), evidence, commit, finished_at}`. `commit` is the run's `target_sha` once the test passed or failed, null otherwise. Proof kinds: `db, code, grpc, http, browser, manual`. Entry kinds: `http, grpc, browser, job, webhook, cli, migration, event, other`. An activity `status` is a route status, `change` (mapping events), `failed` (the run failed) or `info`.
 
 ### Status Rules
 
@@ -104,12 +109,14 @@ The plugin derives these; the planner never sets a route status directly. Put th
 | proven | green | at least one test and all passed |
 | issue | blue | any test failed |
 
+Where rows overlap (a route with one failed and one running test), issue wins over running, and running over planned. Implemented in `src/status.ts` (`routeStatus`, `proofStates`, `statusCounts`, `verdict`); a proof kind no test lists has state `null` (no icon).
+
 - A proof icon takes the worst state among the route's tests that list that proof, in the order failed, running, planned, passed.
 - A test may become `passed` only with non-empty `evidence` (the command and an output excerpt, a browser run id, or the request and response). Reject the call otherwise.
 - A test that becomes `failed` must carry an issue summary.
 - A `passed` or `failed` result must state the commit it ran against; reject it unless that equals the run's `target_sha`.
 - Mapping is finished only when the planner moves the run to phase `test`. The plugin refuses that move while any symbol is still queued or tracing.
-- Verdict is "Ready" only when all of these hold: mapping is finished; there is at least one symbol; every route is proven; every symbol with no route has been accepted by the user with a reason. Accepting such a symbol is what lets the verdict turn Ready; nothing else does. Otherwise "Not ready" with the counts. `release_testing_finish` never changes the verdict.
+- Verdict is "Ready" only when all of these hold: mapping is finished; there is at least one symbol; every route is proven; every symbol with no route has been accepted by the user with a reason. Accepting such a symbol is what lets the verdict turn Ready; nothing else does. Otherwise "Not ready" with the counts. `release_testing_finish` never changes the verdict. The verdict object is `{ready, text, reasons[], counts}`: `text` is "Ready: all N routes found are proven" or "Not ready"; `reasons` lists what blocks Ready (for example "1 of 3 routes are not proven", "1 changed symbol has no route and is not accepted").
 - The page words a Ready verdict as "Ready: all N routes found are proven". The plugin cannot detect a route the planner never reported, so the wording must not claim more.
 
 ### Planner Tools
@@ -125,6 +132,18 @@ Only a run's own session may call these. Take the calling session id from the ve
 | `release_testing_test_result({test_id, state, commit?, evidence?, issue?})` | `running`, `passed` or `failed`, checked against the status rules |
 | `release_testing_finish({summary})` | run becomes idle |
 
+Contract details settled in step 2 (`src/tools.ts`; the manifest schemas carry the same text for the model):
+
+- Every tool rejects unknown arguments and names the field, the unknown id (with the run's known ids) or the limit in its error. A refused call writes nothing. A call on a `failed` or `cancelled` run is refused; a call on an `idle` run makes it live again (`mapping` or `testing`).
+- Every accepted call increments `progress_seq`, resets `idle_ends`, sets `now` to the activity line and `updated_at`.
+- `phase`: `diff` and `trace` set `mapping_done` false and status `mapping`; `test` needs `set_symbols` to have been called and no queued or tracing symbol, then sets `mapping_done` true and status `testing`. Returns `{ok, run_id, phase, mapping_done}`; with `abort_reason`, `{ok, run_id, status: "failed", reason}`.
+- `set_symbols`: symbols are `{name, file, line?, side}`; ids `S1…`; a name + file already reported is skipped, so calling again only adds; refused once mapping is finished (move back to phase `trace` first). Returns `{ok, added, symbols[] {id, name, file, side, state}}`.
+- `trace`: a route is `{key, entry_kind, title, hops[1..30] {name, file?, line?, changed?}}`. A key already known keeps its id, title, kind and tests, and gains the hops it did not have. Moves phase `diff` to `trace`; refused once mapping is finished. Returns `{ok, symbol_id, state, route_ids[], routes[] {key, id, created}}`.
+- `plan_test`: proofs must be non-empty; test ids are `<route id>.T<n>`. Returns `{ok, test_id, route_id, route_status}`.
+- `test_result`: `running` refuses evidence and issue and clears the previous result (a retest). `passed` and `failed` need `commit` equal to `target_sha` (case-insensitive); `passed` needs evidence and refuses an issue; `failed` needs `issue.summary` and sets the route's issue. The route's issue is cleared when no test is failed any more. Returns `{ok, test_id, state, route_id, route_status}`.
+- `finish`: stores `summary`, status `idle`. Returns `{ok, run_id, status, verdict (text), reasons}`.
+- Tool code lives in `src/tools.ts` (`PLANNER_TOOLS`, `PLANNER_TOOL_SCHEMAS`); step 3 adds its tools beside them in `TOOLS` (`src/lib.ts`) and the manifest. Tests seed a run with `test/seed.ts` (`seedRun`, `callTool`, `ok`, `refused`, `get`, `seedSymbolAndRoute`).
+
 Any session: `release_testing_start`, `release_testing_list`, `release_testing_get`, `release_testing_cancel`. A planner session is refused `release_testing_start`.
 
 Access policy for `v0.1.0`, the same as PR Review: any signed-in user on the page and any session through the tools may list, read, start, cancel and delete runs; only a run's own planner session may write its symbols, routes and tests. The run records `started_by` (user id or session id). Test that a session other than the run's planner is refused every planner tool.
@@ -135,8 +154,8 @@ Every tool call that changes something appends one activity line.
 
 JSON under `/api/plugin-ui/release-testing/`. Errors return `400 {error}`.
 
-- `GET state` → `{runs, folders, models}`; runs newest first with status counts, without symbols, routes or activity.
-- `GET run?id=` → `{run, symbols, routes, activity, verdict}`; routes carry their derived status and proof states.
+- `GET state` → `{runs, folders, models}`; runs newest first with status counts, without symbols, routes or activity. Each run is the run document without `route_ids`, plus `verdict` computed from its stored `counts`. Reads only the `runs` collection.
+- `GET run?id=` → `{run, symbols, routes, activity, verdict}`; routes carry their derived status and proof states. `run.counts` is recomputed from the documents; each route is the route document plus `status` (route status) and `proofs` (`{db, code, grpc, http, browser, manual}` → worst test state or null); `activity` is newest first. An unknown id is `400 {error: "run <id> not found"}`.
 - `GET options?folder_id=&repo=&worktree=` → repositories found in the folder, worktrees of the chosen repository, branches and the newest 100 commits. It runs fixed read-only git commands through `peckboard_exec` with `-C <absolute path>` (see the answers table above). The path must resolve inside the chosen folder; refs must be plain ref names; every value is its own argv item.
 - `GET projects` → `{projects}` for the issue-card picker.
 - `POST start {folder_id, repo_path, worktree_path, mode, base, target, model}` → `{run}`. The server resolves base and target to full shas and stores them before the session is created. It enforces the mode: `branch` needs base on the default branch and target a commit of another branch; `commits` needs both to be commits on the default branch with base an ancestor of target.

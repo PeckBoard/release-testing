@@ -1,12 +1,12 @@
 // The plugin manifest JSON body: identity, hooks, permissions, the Release
-// Testing page and its authenticated data routes. The planner tools
-// (PLAN.md, Planner Tools) are added by later steps.
+// Testing page, its authenticated data routes and the MCP tools.
 
 // Single source of truth for the version: package.json (bundled by
 // esbuild/vitest via resolveJsonModule). A manifest that self-reports an old
 // version makes the registry's "upgrade available" chip permanent.
 import { version as VERSION } from "../package.json";
 import { PAGE_PATH, UI_ROUTES } from "./http";
+import { PLANNER_TOOL_SCHEMAS } from "./tools";
 
 /// Core takes a plugin's id from its wasm file name (`release-testing.wasm`)
 /// and its display name from the registry entry; both are also stated here so
@@ -61,7 +61,7 @@ export function manifestObject(): Record<string, unknown> {
 
     ui_routes: UI_ROUTES,
 
-    mcp_tools: [],
+    mcp_tools: [...PLANNER_TOOL_SCHEMAS],
   };
 }
 
