@@ -126,9 +126,11 @@ export function symbolSummary(symbols, routeCount) {
   const list = symbols || [];
   if (!list.length) return "";
   const done = list.filter((s) => s.state === "done");
-  const none = done.filter((s) => !s.route_ids || !s.route_ids.length).length;
+  const noneList = done.filter((s) => !s.route_ids || !s.route_ids.length);
+  const none = noneList.length;
+  const accepted = noneList.filter((s) => s.acknowledged).length;
   let out = done.length + " of " + list.length + " symbols traced · " + routeCount + " route" + (routeCount === 1 ? "" : "s");
-  if (none) out += " · " + none + " with no route";
+  if (none) out += " · " + none + " with no route" + (accepted ? " (" + (accepted === none ? "all" : accepted) + " accepted)" : "");
   return out;
 }
 
@@ -148,7 +150,7 @@ export function routeSignature(r) {
 
 /** Full signature for the side panel (also covers issue, evidence, hops). */
 export function detailSignature(r) {
-  return JSON.stringify([r.status, r.title, r.key, r.hops, r.tests, r.issue]);
+  return JSON.stringify([r.status, r.title, r.key, r.hops, r.tests, r.issue, r.issue_card || null]);
 }
 
 export function changedHops(r) {
@@ -156,7 +158,7 @@ export function changedHops(r) {
 }
 
 export function symbolSignature(s) {
-  return [s.state, s.name, s.file, s.side, (s.route_ids || []).join(","), s.acknowledged ? 1 : 0].join("|");
+  return [s.state, s.name, s.file, s.side, (s.route_ids || []).join(","), s.acknowledged ? "ack:" + s.acknowledged.reason : ""].join("|");
 }
 
 /** Keep the user's selected route; when nothing (valid) is selected, pick
@@ -352,6 +354,104 @@ export function startBlockReason(form, opts, busy) {
   }
   if (!form.model) return "Pick a planner model.";
   return null;
+}
+
+// ── actions (step 5) ─────────────────────────────────────────────────────────
+
+/** Longest text `POST message` accepts. */
+export const MAX_MESSAGE = 4000;
+
+function clipText(s, max) {
+  const t = String(s || "");
+  return t.length <= max ? t : t.slice(0, max - 1) + "…";
+}
+
+function routeName(r) {
+  return r.id + ' "' + clipText(r.title, 200) + '" (' + (ENTRY_LABELS[r.entry_kind] || r.entry_kind || "route") + ")";
+}
+
+/** Which planner action a route offers: "ask" (no test yet), "retest" (a
+ * test has passed or failed), or null (tests are only planned or running). */
+export function plannerAction(r) {
+  const tests = (r && r.tests) || [];
+  if (!tests.length) return "ask";
+  if (tests.some((t) => t.state === "passed" || t.state === "failed")) return "retest";
+  return null;
+}
+
+/** Why the actions that message the planner are disabled, or null. */
+export function plannerBlockReason(run, sessionGone) {
+  if (!run) return "Loading…";
+  if (run.status === "failed") return "The run failed, so its planner takes no more requests. Start a new run (Run again).";
+  if (run.status === "cancelled") return "The run is cancelled, so its planner takes no more requests. Start a new run (Run again).";
+  if (!run.session_id || sessionGone) return "The planner session no longer exists. Start a new run (Run again).";
+  return null;
+}
+
+/** "Ask planner for a test": the message for a route with no test. */
+export function askTestMessage(run, r) {
+  return clipText(
+    "Route " +
+      routeName(r) +
+      " has no test yet" +
+      (r.key && r.key !== r.title ? " (key: " + clipText(r.key, 200) + ")" : "") +
+      ". Plan a test for it with release_testing_plan_test (route_id " +
+      r.id +
+      "), run it in this session at the target commit " +
+      (run.target_sha || "") +
+      ", and report the result with release_testing_test_result. If it cannot be tested, say why.",
+    MAX_MESSAGE,
+  );
+}
+
+/** "Retest": the message for a route whose tests have passed or failed. */
+export function retestMessage(run, r) {
+  const tests = (r.tests || []).filter((t) => t.state === "passed" || t.state === "failed");
+  const shown = tests.slice(0, 10).map((t) => t.id + " " + clipText(t.name, 80) + " (" + t.state + ")");
+  if (tests.length > shown.length) shown.push("and " + (tests.length - shown.length) + " more");
+  return clipText(
+    "Retest route " +
+      routeName(r) +
+      " at the target commit " +
+      (run.target_sha || "") +
+      ". Tests to run again: " +
+      shown.join(", ") +
+      ". For each, report state running with release_testing_test_result, run it again in this session, then report passed with fresh evidence or failed with the issue." +
+      (r.issue && r.issue.summary ? " Current issue: " + clipText(r.issue.summary, 300) : ""),
+    MAX_MESSAGE,
+  );
+}
+
+/** The route the Follow toggle selects: the one the planner last changed,
+ * when it is on the page. */
+export function followTarget(run, routes) {
+  const id = run && run.last_route_id;
+  return id && (routes || []).some((r) => r.id === id) ? id : null;
+}
+
+/** New Run form values for "Run again": the run's own choices. In branch
+ * mode the branch to test is the target ref without its " @ <sha>". */
+export function runAgainValues(run) {
+  return {
+    folder_id: run.folder_id || null,
+    repo_path: run.repo_path || null,
+    worktree_path: run.worktree_path || null,
+    mode: run.mode === "commits" ? "commits" : "branch",
+    target_branch: run.mode === "commits" ? null : targetTitle(run) || null,
+    base: run.base_sha || null,
+    target: run.target_sha || null,
+    model: run.model || null,
+  };
+}
+
+/** Can this symbol be accepted with a reason? Traced, no route, not yet. */
+export function canAccept(s) {
+  return !!s && s.state === "done" && !(s.route_ids && s.route_ids.length) && !s.acknowledged;
+}
+
+/** The app path of a card: `/projects/<project>?card=<card>`. */
+export function cardPath(card) {
+  return "/projects/" + encodeURIComponent(card.project_id) + "?card=" + encodeURIComponent(card.card_id);
 }
 
 // ── refresh throttle ─────────────────────────────────────────────────────────

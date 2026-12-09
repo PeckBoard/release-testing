@@ -5,7 +5,7 @@
 // branches, commits) and `GET state` (folders, models). A disabled Start
 // button says why.
 
-import { combobox, h, icon, select } from "./dom.js";
+import { append, combobox, h, icon, select } from "./dom.js";
 import { commitItem, defaultModel, modelItems, repoName, shortSha, startBlockReason } from "./util.js";
 
 /** Compare modes, worded with the repository's default branch name. */
@@ -18,20 +18,23 @@ export function modeItems(def) {
 }
 
 /** `deps`: {api(method, path, body), P, getState(), onStarted(runId),
- * onCancel()}. Returns {el, values}. */
+ * onCancel(), prefill?}. `prefill` ("Run again", util.runAgainValues) fills
+ * every field with an earlier run's choices; a value the lists no longer
+ * hold falls back to the usual default. Returns {el, values}. */
 export function createForm(deps) {
   const st = deps.getState() || {};
   const folders = Array.isArray(st.folders) ? st.folders : [];
   const models = Array.isArray(st.models) ? st.models : [];
+  const pre = deps.prefill && folders.some((f) => f.id === deps.prefill.folder_id) ? deps.prefill : null;
   const form = {
-    folder_id: folders.length === 1 ? folders[0].id : null,
+    folder_id: pre ? pre.folder_id : folders.length === 1 ? folders[0].id : null,
     repo_path: null,
     worktree_path: null,
-    mode: "branch",
-    target_branch: null,
-    base: null,
-    target: null,
-    model: defaultModel(models),
+    mode: pre ? pre.mode : "branch",
+    target_branch: pre ? pre.target_branch : null,
+    base: pre ? pre.base : null,
+    target: pre ? pre.target : null,
+    model: pre && models.some((m) => m.id === pre.model) ? pre.model : defaultModel(models),
     loading: false,
   };
   let opts = null;
@@ -152,13 +155,17 @@ export function createForm(deps) {
     const why = startBlockReason(form, opts, busy);
     const loadingOpts = form.loading;
 
-    el.replaceChildren(
+    // append(), not replaceChildren(): it skips the nulls of absent fields
+    // (the branch field in commits mode), which would otherwise print "null".
+    el.replaceChildren();
+    append(el, [
       h(
         "div",
         { class: "form-head" },
         h("button", { class: "linkbtn", type: "button", onclick: deps.onCancel, testid: "rt-form-back" }, icon("back"), "All runs"),
         h("h2", { text: "New Run" }),
         h("p", { class: "dim", text: "Pick the repository and the two commits to compare. A planner session maps the routes the change touches and tests each one." }),
+        pre ? h("p", { class: "prefilled", testid: "rt-prefilled", text: "Filled in with the choices of the run you started from. Change anything before starting." }) : null,
       ),
       h(
         "div",
@@ -319,10 +326,21 @@ export function createForm(deps) {
         h("button", { class: "btn pri", type: "submit", disabled: !!why, "aria-describedby": "rt-why", testid: "rt-start" }, "Map Changed Routes"),
         h("span", { class: "why dim", id: "rt-why", testid: "rt-why", text: why || "" }),
       ),
-    );
+    ]);
   }
 
   render();
-  if (form.folder_id) load({ folder_id: form.folder_id });
+  if (form.folder_id) {
+    load(
+      pre
+        ? {
+            folder_id: pre.folder_id,
+            repo: pre.repo_path,
+            worktree: pre.worktree_path,
+            ref: pre.mode === "branch" ? pre.target_branch : null,
+          }
+        : { folder_id: form.folder_id },
+    );
+  }
   return { el, values: form };
 }

@@ -2,7 +2,8 @@
 // (opaque origin, no auth token): all data flows through the parent-proxied
 // postMessage fetch bridge (see peckboard/web/src/components/PluginFullPage.tsx).
 //
-// Hash routes: `#/` runs list, `#/new` New Run form, `#/run/<id>` run view.
+// Hash routes: `#/` runs list, `#/new` New Run form (`#/new?again=<run id>`
+// fills it with that run's choices), `#/run/<id>` run view.
 // Live updates (PLAN.md, Live Updates): refetch on every `plugin-data` event,
 // at most one request per 300 ms with a final one after a burst; poll every
 // 5 s while something is live; refetch when the tab becomes visible again.
@@ -11,7 +12,7 @@
 import { CSS } from "./style.js";
 import { h, icon } from "./dom.js";
 import { createForm } from "./form.js";
-import { createThrottle, isLive } from "./util.js";
+import { createThrottle, isLive, runAgainValues } from "./util.js";
 import { createRunView, runsList } from "./view.js";
 
 const P = "/api/plugin-ui/release-testing";
@@ -117,6 +118,8 @@ let loaded = false;
 
 function parseHash() {
   const hsh = window.location.hash.replace(/^#\/?/, "");
+  const again = /^new\?again=(.+)$/.exec(hsh);
+  if (again) return { view: "new", again: decodeURIComponent(again[1]) };
   if (hsh === "new") return { view: "new" };
   const m = /^run\/(.+)$/.exec(hsh);
   if (m) return { view: "run", id: decodeURIComponent(m[1]) };
@@ -136,13 +139,17 @@ function setError(msg) {
 function onRoute() {
   route = parseHash();
   runView = null;
+  // A dialog of the view being left (the issue-card picker) goes with it.
+  for (const o of document.querySelectorAll(".overlay")) o.remove();
   form = null;
   listKey = null;
   top.hidden = route.view !== "list";
   setError(null);
   loaded = false;
   if (route.view === "new") {
-    if (state) showForm();
+    // "Run again" reads the run from a fresh GET state: one started since the
+    // last load is not in the old list.
+    if (state && !route.again) showForm();
     else body.replaceChildren(h("div", { class: "loading", text: "Loading…" }));
   } else body.replaceChildren(h("div", { class: "loading", text: "Loading…" }));
   throttle.cancel();
@@ -151,10 +158,13 @@ function onRoute() {
 window.addEventListener("hashchange", onRoute);
 
 function showForm() {
+  // "Run again": the run's own choices, when the run is still listed.
+  const from = route.again && state && Array.isArray(state.runs) ? state.runs.find((r) => r.id === route.again) : null;
   form = createForm({
     api,
     P,
     getState: () => state,
+    prefill: from ? runAgainValues(from) : null,
     onStarted: (id) => go("#/run/" + encodeURIComponent(id)),
     onCancel: () => go("#/"),
   });
@@ -208,6 +218,11 @@ async function refresh() {
           onOpenSession: openSession,
           onCancel: (id) => action("cancel", id),
           onDelete: (id) => action("delete", id).then((ok) => ok && go("#/")),
+          onRunAgain: (run) => go("#/new?again=" + encodeURIComponent(run.id)),
+          onMessage: (id, text) => post("message", { id, text }),
+          onAck: (id, symbolId, reason) => post("ack-symbol", { id, symbol_id: symbolId, reason }),
+          onIssueCard: (id, routeId, projectId) => post("issue-card", { id, route_id: routeId, project_id: projectId }),
+          loadProjects: () => api("GET", P + "/projects").then((r) => (r && Array.isArray(r.projects) ? r.projects : [])),
         });
         body.replaceChildren(runView.el);
       }
@@ -251,6 +266,14 @@ async function action(kind, id) {
     setError(String((e && e.message) || e));
     return false;
   }
+}
+
+/** A step 5 action: the view shows its own error, so this only refetches
+ * after a success and passes a failure on. */
+async function post(kind, body) {
+  const res = await api("POST", P + "/" + kind, body);
+  throttle.trigger();
+  return res;
 }
 
 const throttle = createThrottle(() => (route.view === "new" && state ? undefined : refresh()), THROTTLE_MS);

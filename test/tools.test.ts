@@ -379,8 +379,9 @@ describe("GET run and GET state", () => {
     ok("release_testing_phase", { phase: "test" });
     const r = get("run", "id=run1");
     expect(r.status).toBe(200);
-    expect(Object.keys(r.json).sort()).toEqual(["activity", "routes", "run", "symbols", "verdict"]);
-    expect(r.json.run).toMatchObject({ id: "run1", phase: "test", mapping_done: true, route_ids: ["R1"] });
+    expect(Object.keys(r.json).sort()).toEqual(["activity", "routes", "run", "session_gone", "symbols", "verdict"]);
+    expect(r.json.session_gone).toBe(false);
+    expect(r.json.run).toMatchObject({ id: "run1", phase: "test", mapping_done: true, route_ids: ["R1"], last_route_id: "R1" });
     expect(r.json.run.counts).toMatchObject({ routes: 1, proven: 1, symbols: 1, symbols_unacked: 0 });
     expect(r.json.symbols).toEqual([
       expect.objectContaining({ id: "S1", state: "done", route_ids: ["R1"], acknowledged: null }),

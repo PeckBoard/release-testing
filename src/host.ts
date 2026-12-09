@@ -130,3 +130,36 @@ export function sessionExists(sessionId: string): boolean {
   const result = hostCall("peckboard_orchestrate_session_state", { session_id: sessionId });
   return result?.exists === true;
 }
+
+// ── Projects and cards (ungated in core: no manifest permission exists or is
+// needed; an unknown permission would stop the plugin from loading) ───────────
+
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  folder_id: string | null;
+  status: string | null;
+}
+
+export function listProjects(): ProjectInfo[] {
+  const result = hostCall("peckboard_list_projects", {});
+  const list = Array.isArray(result?.projects) ? result.projects : [];
+  return list
+    .filter((p: any) => p && typeof p.id === "string" && p.id)
+    .map((p: any) => ({
+      id: p.id,
+      name: typeof p.name === "string" && p.name ? p.name : p.id,
+      folder_id: typeof p.folder_id === "string" ? p.folder_id : null,
+      status: typeof p.status === "string" ? p.status : null,
+    }));
+}
+
+/// Create a card in a project's backlog; returns the new card's id. Core
+/// skips the card-creation hook and the board broadcast for plugin-made
+/// cards, so the board shows it after its next refresh.
+export function createCard(input: { project_id: string; title: string; description: string }): string {
+  const result = hostCall("peckboard_create_card", input);
+  const id = result?.card?.id ?? result?.id;
+  if (typeof id !== "string" || !id) throw new Error("card creation returned no card id");
+  return id;
+}

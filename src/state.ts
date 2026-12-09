@@ -5,12 +5,14 @@
 //     runs: newest first; each run document without route_ids, plus its
 //     verdict from the stored counts. Never reads routes, symbols or activity.
 //   GET run?id= → { run, symbols, routes, activity, verdict }
-//     run.counts recomputed from the documents; routes carry `status` and
-//     `proofs` (proof kind → worst test state or null); activity newest first.
+//     run.counts recomputed from the documents; routes carry `status`,
+//     `proofs` (proof kind → worst test state or null) and `issue_card` (the
+//     card made from the current issue, or null); activity newest first.
+//     The route handler adds `session_gone` (http.ts).
 
 import { listFolders, listModels } from "./host";
-import { getActivity, getRun, getSymbols, listRoutes, listRuns } from "./store";
-import { routeView, statusCounts, verdict } from "./status";
+import { getActivity, getIssueCards, getRun, getSymbols, listRoutes, listRuns } from "./store";
+import { cardForIssue, routeView, statusCounts, verdict } from "./status";
 import { type Run, type Verdict, emptyCounts } from "./types";
 
 export type RunSummary = Omit<Run, "route_ids"> & { verdict: Verdict };
@@ -40,11 +42,12 @@ export function runDetail(id: string) {
   if (!run) throw new Error(`run ${id} not found`);
   const routes = listRoutes(run);
   const symbols = getSymbols(id) ?? [];
+  const cards = getIssueCards(id);
   const counts = statusCounts(routes, symbols);
   return {
     run: { ...run, counts },
     symbols,
-    routes: routes.map(routeView),
+    routes: routes.map((r) => ({ ...routeView(r), issue_card: cardForIssue(cards, r) })),
     activity: getActivity(id),
     verdict: verdict(run, counts),
   };

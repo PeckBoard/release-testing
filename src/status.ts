@@ -4,6 +4,7 @@
 import {
   type ChangedSymbol,
   type Counts,
+  type IssueCard,
   type ProofStates,
   type Route,
   type RouteStatus,
@@ -52,6 +53,14 @@ export function proofStates(route: Pick<Route, "tests">): ProofStates {
 
 export function routeView(route: Route): RouteView {
   return { ...route, status: routeStatus(route), proofs: proofStates(route) };
+}
+
+/// The card made from this route's current issue, if any. A card belongs to
+/// one issue (route id plus summary): a new issue on the route has none yet.
+export function cardForIssue(cards: IssueCard[], route: Pick<Route, "id" | "issue">): IssueCard | null {
+  const issue = route.issue;
+  if (!issue) return null;
+  return cards.find((c) => c.route_id === route.id && c.summary === issue.summary) ?? null;
 }
 
 /// Symbol part of the counts.

@@ -9,7 +9,9 @@ import { htmlResponse, jsonResponse, errMsg } from "./verdict";
 import { PAGE } from "./page";
 import { pageState, runDetail, runSummary } from "./state";
 import { gitOptions } from "./git";
-import { cancelRun, checkLiveSessions, deleteRun, messageRun, startRun } from "./runs";
+import { cancelRun, checkLiveSessions, checkRunSession, deleteRun, messageRun, startRun } from "./runs";
+import { ackSymbol, issueCard, pageProjects } from "./actions";
+import { getRun } from "./store";
 
 export const PAGE_PATH = "/plugin-api/v1/release-testing";
 export const API = "/api/plugin-ui/release-testing";
@@ -61,9 +63,18 @@ function userOf(payload: any): string {
   return typeof id === "string" && id ? `user:${id}` : "user";
 }
 
+/// `GET run`, plus `session_gone` so the page can disable the actions that
+/// message the planner. A live run whose session is gone is failed first.
+function runWithSession(id: string): unknown {
+  const run = id ? getRun(id) : null;
+  const gone = run ? checkRunSession(run) : false;
+  return { ...runDetail(id), session_gone: gone };
+}
+
 const ROUTES: Record<string, Handler> = {
   [`GET ${API}/state`]: () => pageState(checkLiveSessions),
-  [`GET ${API}/run`]: (_body, query) => runDetail(queryParam(query, "id") ?? ""),
+  [`GET ${API}/run`]: (_body, query) => runWithSession(queryParam(query, "id") ?? ""),
+  [`GET ${API}/projects`]: () => pageProjects(),
   [`GET ${API}/options`]: (_body, query) =>
     gitOptions({
       folder_id: queryParam(query, "folder_id"),
@@ -84,6 +95,8 @@ const ROUTES: Record<string, Handler> = {
     messageRun(body?.id, body?.text);
     return { ok: true };
   },
+  [`POST ${API}/ack-symbol`]: (body) => ackSymbol(body, "The owner"),
+  [`POST ${API}/issue-card`]: (body) => issueCard(body, "The owner"),
 };
 
 /// The ui_routes declared in the manifest, derived from ROUTES so the two

@@ -106,6 +106,10 @@ export interface Run {
   idle_ends: number;
   route_ids: string[];
   counts: Counts;
+  /// the route the planner's last accepted call changed (trace, plan_test,
+  /// test_result); the page's Follow toggle selects it. Absent on runs
+  /// written before step 5.
+  last_route_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -188,12 +192,32 @@ export interface RouteKeysDoc {
   keys: Record<string, string>;
 }
 
+/// A card the owner created from a route's issue (`POST issue-card`).
+/// Identity is the route id plus the issue summary: the same issue never
+/// gets a second card, a new issue on the route may.
+export interface IssueCard {
+  route_id: string;
+  summary: string;
+  card_id: string;
+  project_id: string;
+  project_name: string;
+  title: string;
+  at: string;
+}
+
+/// `issue_cards/<run id>`
+export interface IssueCardsDoc {
+  items: IssueCard[];
+}
+
 /// A route as returned to the page: the stored route plus derived state.
 export type ProofStates = Record<ProofKind, TestState | null>;
 
 export interface RouteView extends Route {
   status: RouteStatus;
   proofs: ProofStates;
+  /// the card created from the route's current issue, or null
+  issue_card?: IssueCard | null;
 }
 
 export interface Verdict {

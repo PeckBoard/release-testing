@@ -374,3 +374,235 @@ describe("page helpers", () => {
     expect(calls).toEqual([0, 300, 1200]);
   });
 });
+
+// ── step 5: actions in the run view ──────────────────────────────────────────
+
+const actions5 = () => ({
+  ...actions(),
+  onRunAgain: vi.fn(),
+  onMessage: vi.fn(() => Promise.resolve({ ok: true })),
+  onAck: vi.fn(() => Promise.resolve({ ok: true })),
+  onIssueCard: vi.fn(() => Promise.resolve({ ok: true })),
+  loadProjects: vi.fn(() => Promise.resolve([{ id: "p1", name: "Shop", status: "active" }])),
+});
+
+const q = <T extends Element = HTMLElement>(root: ParentNode, tid: string) => root.querySelector<T>(`[data-testid="${tid}"]`);
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("run view actions (step 5)", () => {
+  it("Paths tab: one lane per route, colored by status, changed steps marked; a lane opens the route", () => {
+    const v = createRunView(actions5());
+    document.body.replaceChildren(v.el);
+    v.update(detail(ALL_STATUSES(), [sym("S1", "done", ["R1", "R2", "R3", "R4", "R5"])]));
+    expect(q(v.el, "rt-paths")!.hidden).toBe(true);
+    q(v.el, "rt-tab-paths")!.click();
+    expect(q(v.el, "rt-paths")!.hidden).toBe(false);
+    expect(q(v.el, "rt-routes")!.closest<HTMLElement>(".table-wrap")!.hidden).toBe(true);
+    const lanes = Array.from(v.el.querySelectorAll<HTMLElement>('[data-testid="rt-lane"]'));
+    expect(lanes.map((l) => l.dataset.r)).toEqual(["R1", "R2", "R3", "R4", "R5"]);
+    expect(lanes[0].classList.contains("st-red")).toBe(true);
+    expect(lanes[4].classList.contains("st-blue")).toBe(true);
+    // entry point, then every hop; the changed one is marked; untested is dashed
+    expect(Array.from(lanes[0].querySelectorAll(".node")).map((n) => n.textContent)).toEqual(["HTTP", "handler_R1", "service_R1"]);
+    expect(lanes[0].querySelectorAll(".node.chg").length).toBe(1);
+    expect(lanes[0].querySelectorAll(".seg.dash").length).toBe(2);
+    expect(lanes[3].querySelectorAll(".seg.dash").length).toBe(0);
+
+    lanes[2].click();
+    expect(q(v.el, "rt-paths")!.hidden).toBe(true);
+    expect(v.ui.selected).toBe("R3");
+    expect(q(v.el, "rt-detail-body")!.querySelector("h3")!.textContent).toBe("Route R3");
+
+    // live: a status change rebuilds and flashes only that lane
+    const before = v.el.querySelector('[data-testid="rt-lane"][data-r="R1"]');
+    const keep = v.el.querySelector('[data-testid="rt-lane"][data-r="R2"]');
+    const next = ALL_STATUSES();
+    next[0] = route("R1", [test("R1.T1", "planned", ["code"])]);
+    v.update(detail(next, [sym("S1", "done", ["R1", "R2", "R3", "R4", "R5"])]));
+    const after = v.el.querySelector<HTMLElement>('[data-testid="rt-lane"][data-r="R1"]')!;
+    expect(after).not.toBe(before);
+    expect(after.classList.contains("st-orange")).toBe(true);
+    expect(after.classList.contains("flash")).toBe(true);
+    expect(v.el.querySelector('[data-testid="rt-lane"][data-r="R2"]')).toBe(keep);
+  });
+
+  it("Follow is off by default; on, it selects the route the planner changed last; a pick turns it off", () => {
+    const v = createRunView(actions5());
+    document.body.replaceChildren(v.el);
+    const routes = ALL_STATUSES();
+    v.update(detail(routes, [], { last_route_id: "R4" }));
+    expect(q(v.el, "rt-follow")!.getAttribute("aria-checked")).toBe("false");
+    expect(v.ui.selected).toBe("R1");
+    v.update(detail(routes, [], { last_route_id: "R5" }));
+    expect(v.ui.selected).toBe("R1"); // off: never moves by itself
+
+    q(v.el, "rt-follow")!.click();
+    expect(q(v.el, "rt-follow")!.getAttribute("aria-checked")).toBe("true");
+    expect(v.ui.selected).toBe("R5");
+    v.update(detail(routes, [], { last_route_id: "R2" }));
+    expect(v.ui.selected).toBe("R2");
+    expect(row(v.el, "R2").classList.contains("sel")).toBe(true);
+
+    row(v.el, "R4").click();
+    expect(v.ui.selected).toBe("R4");
+    expect(q(v.el, "rt-follow")!.getAttribute("aria-checked")).toBe("false");
+    v.update(detail(routes, [], { last_route_id: "R3" }));
+    expect(v.ui.selected).toBe("R4");
+  });
+
+  it("asks the planner for a test, retests, and states why both are off", async () => {
+    const acts = actions5();
+    const v = createRunView(acts);
+    document.body.replaceChildren(v.el);
+    v.update(detail(ALL_STATUSES(), []));
+    v.select("R1");
+    const ask = q<HTMLButtonElement>(v.el, "rt-ask-test")!;
+    expect(ask.disabled).toBe(false);
+    ask.click();
+    await flush();
+    expect(acts.onMessage).toHaveBeenCalledWith("run1", expect.stringMatching(/^Route R1 "Route R1" \(HTTP\) has no test yet/));
+    expect(q(v.el, "rt-sent")!.textContent).toMatch(/^Asked the planner for a test at /);
+
+    v.select("R5");
+    expect(q(v.el, "rt-ask-test")).toBeNull();
+    q<HTMLButtonElement>(v.el, "rt-retest")!.click();
+    await flush();
+    expect(acts.onMessage).toHaveBeenLastCalledWith("run1", expect.stringMatching(/^Retest route R5 /));
+
+    // planned-only route: neither action
+    v.select("R2");
+    expect(q(v.el, "rt-ask-test")).toBeNull();
+    expect(q(v.el, "rt-retest")).toBeNull();
+
+    // cancelled run: disabled with the reason
+    v.update(detail(ALL_STATUSES(), [], { status: "cancelled" }));
+    v.select("R4");
+    expect(q<HTMLButtonElement>(v.el, "rt-retest")!.disabled).toBe(true);
+    expect(q(v.el, "rt-planner-why")!.textContent).toMatch(/cancelled/);
+    // session gone on a live run's page answer
+    v.update({ ...detail(ALL_STATUSES(), [], { status: "idle" }), session_gone: true });
+    expect(q<HTMLButtonElement>(v.el, "rt-retest")!.disabled).toBe(true);
+    expect(q(v.el, "rt-planner-why")!.textContent).toMatch(/session no longer exists/);
+  });
+
+  it("shows a server error beside the button that failed", async () => {
+    const acts = actions5();
+    acts.onMessage = vi.fn(() => Promise.reject(new Error("run run1 is cancelled; start a new run instead")));
+    const v = createRunView(acts);
+    document.body.replaceChildren(v.el);
+    v.update(detail(ALL_STATUSES(), []));
+    v.select("R1");
+    q<HTMLButtonElement>(v.el, "rt-ask-test")!.click();
+    await flush();
+    expect(q(v.el, "rt-action-error")!.textContent).toBe("run run1 is cancelled; start a new run instead");
+  });
+
+  it("Create card opens a project picker, then shows the card and no second button", async () => {
+    const acts = actions5();
+    const v = createRunView(acts);
+    document.body.replaceChildren(v.el);
+    v.update(detail(ALL_STATUSES(), []));
+    v.select("R5");
+    q<HTMLButtonElement>(v.el, "rt-create-card")!.click();
+    const dlg = q(document.body, "rt-card-dialog")!;
+    expect(dlg.getAttribute("role")).toBe("dialog");
+    await flush();
+    // one project: picked already; no stray text from absent parts
+    expect(q(document.body, "rt-card-dialog")!.textContent).not.toMatch(/null|undefined/);
+    const create = q<HTMLButtonElement>(document.body, "rt-card-create")!;
+    expect(create.disabled).toBe(false);
+    create.click();
+    await flush();
+    expect(acts.onIssueCard).toHaveBeenCalledWith("run1", "R5", "p1");
+    expect(q(document.body, "rt-card-dialog")).toBeNull();
+
+    // the refetch brings the card: link shown, button gone
+    const routes = ALL_STATUSES().map(routeView) as any[];
+    routes[4].issue_card = { route_id: "R5", summary: "Duplicate ledger row", card_id: "c1", project_id: "p1", project_name: "Shop", title: "Duplicate ledger row", at: "x" };
+    const d = detail(ALL_STATUSES(), []);
+    v.update({ ...d, routes });
+    expect(q(v.el, "rt-create-card")).toBeNull();
+    expect(q(v.el, "rt-card-made")!.textContent).toMatch(/Card created in Shop: Duplicate ledger row/);
+    expect(q(v.el, "rt-card-link")!.textContent).toMatch(/^http.*\/projects\/p1\?card=c1$/);
+    expect(q(v.el, "rt-card-title")!.textContent).toBe("Duplicate ledger row");
+  });
+
+  it("accepts a symbol with no route with a reason; the field is the only free text", async () => {
+    const acts = actions5();
+    const v = createRunView(acts);
+    document.body.replaceChildren(v.el);
+    v.update(detail([route("R1", [])], [sym("S1", "done", ["R1"]), sym("S2", "done")]));
+    expect(v.el.querySelectorAll('[data-testid="rt-accept"]').length).toBe(1);
+    q<HTMLButtonElement>(v.el, "rt-accept")!.click();
+    const input = q<HTMLInputElement>(v.el, "rt-accept-reason")!;
+    const submit = q<HTMLButtonElement>(v.el, "rt-accept-submit")!;
+    expect(submit.disabled).toBe(true);
+    input.value = "config read only at boot";
+    input.dispatchEvent(new Event("input"));
+    expect(submit.disabled).toBe(false);
+    // a refetch while typing keeps the form and the text
+    v.update(detail([route("R1", [])], [sym("S1", "done", ["R1"]), sym("S2", "done")]));
+    expect(q<HTMLInputElement>(v.el, "rt-accept-reason")).toBe(input);
+    q<HTMLFormElement>(v.el, "rt-accept-form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(acts.onAck).toHaveBeenCalledWith("run1", "S2", "config read only at boot");
+    expect(q(v.el, "rt-accept-form")).toBeNull();
+    const accepted = { ...sym("S2", "done"), acknowledged: { reason: "config read only at boot", at: "x" } };
+    v.update(detail([route("R1", [])], [sym("S1", "done", ["R1"]), accepted]));
+    expect(q(v.el, "rt-accepted")!.textContent).toBe("no route · accepted: config read only at boot");
+    expect(q(v.el, "rt-accept")).toBeNull();
+    expect(q(v.el, "rt-symsum")!.textContent).toBe("2 of 2 symbols traced · 1 route · 1 with no route (all accepted)");
+  });
+
+  it("Cancel and Delete ask once more; Run again hands over the run", () => {
+    const acts = actions5();
+    const v = createRunView(acts);
+    document.body.replaceChildren(v.el);
+    v.update(detail([route("R1", [])], []));
+    const cancel = q<HTMLButtonElement>(v.el, "rt-cancel")!;
+    cancel.click();
+    expect(acts.onCancel).not.toHaveBeenCalled();
+    expect(cancel.textContent).toBe("Click again to cancel");
+    cancel.click();
+    expect(acts.onCancel).toHaveBeenCalledWith("run1");
+    q<HTMLButtonElement>(v.el, "rt-run-again")!.click();
+    expect(acts.onRunAgain).toHaveBeenCalledWith(expect.objectContaining({ id: "run1" }));
+
+    v.update(detail([route("R1", [])], [], { status: "idle" }));
+    expect(q(v.el, "rt-cancel")).toBeNull();
+    const del = q<HTMLButtonElement>(v.el, "rt-delete")!;
+    del.click();
+    expect(acts.onDelete).not.toHaveBeenCalled();
+    del.click();
+    expect(acts.onDelete).toHaveBeenCalledWith("run1");
+  });
+});
+
+describe("New Run form filled by Run again", () => {
+  it("starts from the run's choices and prints no stray null in commits mode", async () => {
+    // @ts-expect-error plain JS page module
+    const { createForm } = await import("../page/form.js");
+    const api = vi.fn(() => new Promise(() => {}));
+    const f = createForm({
+      api,
+      P: "/p",
+      getState: () => ({ folders: [{ id: "f1", name: "shop", path: "/w/shop" }], models: [{ id: "claude:opus", provider: "claude", account_id: null }] }),
+      prefill: {
+        folder_id: "f1",
+        repo_path: "/w/shop",
+        worktree_path: "/w/shop",
+        mode: "commits",
+        target_branch: null,
+        base: "a".repeat(40),
+        target: "b".repeat(40),
+        model: "claude:opus",
+      },
+      onStarted: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    expect(f.values).toMatchObject({ folder_id: "f1", mode: "commits", base: "a".repeat(40), target: "b".repeat(40), model: "claude:opus" });
+    expect(api).toHaveBeenCalledWith("GET", "/p/options?folder_id=f1&repo=%2Fw%2Fshop&worktree=%2Fw%2Fshop");
+    expect(f.el.textContent).toContain("Filled in with the choices of the run you started from.");
+    expect(f.el.textContent).not.toMatch(/null/);
+  });
+});

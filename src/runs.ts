@@ -219,6 +219,7 @@ export function startRun(body: StartInput, startedBy: string): Run {
     idle_ends: 0,
     route_ids: [],
     counts: emptyCounts(),
+    last_route_id: null,
     created_at: ts,
     updated_at: ts,
   };
@@ -373,6 +374,22 @@ export function checkLiveSessions(runs: Run[]): void {
   }
 }
 
+/// `GET run`: whether the run's planner session is gone (no session, or the
+/// session row was deleted). A live run whose session is gone is failed, as
+/// on `GET state`. A host error counts as not gone. Failed and cancelled
+/// runs are not checked: nothing can be sent to them anyway.
+export function checkRunSession(run: Run): boolean {
+  if (!run.session_id) return true;
+  if (run.status === "failed" || run.status === "cancelled") return false;
+  let exists = true;
+  try {
+    exists = sessionExists(run.session_id);
+  } catch (_e) {
+    return false;
+  }
+  if (!exists && isLive(run)) failRun(run, `the planner session ${run.session_id} no longer exists`);
+  return !exists;
+}
 /// Ids of the runs still live (returned on a planner's first tool call so it
 /// can clean up worktrees of runs that are gone).
 export function liveRunIds(): string[] {

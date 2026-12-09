@@ -9,6 +9,7 @@
 //   activity/<run id>              { items: ActivityLine[] }, newest first, max 200
 //   session_index/<session id>     { run_id }
 //   route_keys/<run id>            { keys: { <route key>: <route id> } }
+//   issue_cards/<run id>           { items: IssueCard[] } (cards made from issues)
 
 import { storeDelete, storeGet, storeList, storePut } from "./host";
 import {
@@ -16,6 +17,8 @@ import {
   type ActivityLine,
   type ActivityStatus,
   type ChangedSymbol,
+  type IssueCard,
+  type IssueCardsDoc,
   type Route,
   type RouteKeysDoc,
   type Run,
@@ -28,6 +31,7 @@ export const ROUTES = "routes";
 export const ACTIVITY = "activity";
 export const SESSION_INDEX = "session_index";
 export const ROUTE_KEYS = "route_keys";
+export const ISSUE_CARDS = "issue_cards";
 
 /// Core's cap on one serialized document.
 export const STORE_DOC_MAX_BYTES = 262144;
@@ -149,7 +153,19 @@ export function putRouteKeys(runId: string, keys: Record<string, string>): void 
   put(ROUTE_KEYS, runId, doc);
 }
 
-// ── Activity ────────────────────────────────────────────────────────────────
+// ── Issue cards ─────────────────────────────────────────────────────────────────
+
+export function getIssueCards(runId: string): IssueCard[] {
+  const v = storeGet(ISSUE_CARDS, runId);
+  return isObj(v) && Array.isArray(v.items) ? (v.items as IssueCard[]) : [];
+}
+
+export function putIssueCards(runId: string, items: IssueCard[]): void {
+  const doc: IssueCardsDoc = { items };
+  put(ISSUE_CARDS, runId, doc);
+}
+
+// ── Activity ────────────────────────────────────────────────────────────────────
 
 export function getActivity(runId: string): ActivityLine[] {
   const v = storeGet(ACTIVITY, runId);
@@ -192,6 +208,7 @@ export function deleteRunDocs(run: Pick<Run, "id" | "route_ids" | "session_id">)
     storeDelete(ROUTES, routeKey(run.id, id));
   }
   storeDelete(ROUTE_KEYS, run.id);
+  storeDelete(ISSUE_CARDS, run.id);
   storeDelete(SYMBOLS, run.id);
   storeDelete(ACTIVITY, run.id);
   if (run.session_id) storeDelete(SESSION_INDEX, run.session_id);

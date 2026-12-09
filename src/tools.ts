@@ -475,6 +475,7 @@ export function toolTrace(rawArgs: any, context: any): unknown {
   run.route_ids = routeIds;
   applySymbolCounts(run, symbols);
   const ids = result.map((r) => r.id);
+  if (ids.length) run.last_route_id = ids[ids.length - 1];
   const text = ids.length ? `${sym.name} reaches ${listIds(ids, 10)}` : `No route found for ${sym.name}`;
   touch(run, text);
 
@@ -536,6 +537,7 @@ export function toolPlanTest(rawArgs: any, context: any): unknown {
   const after = routeStatus(route);
   shiftCount(run.counts, before, after);
   const text = `Planned a ${kind} test for ${route.id}: ${name}`;
+  run.last_route_id = route.id;
   touch(run, text);
   assertFits(ROUTES, routeKey(run.id, route.id), route);
   assertFits(RUNS, run.id, run);
@@ -638,6 +640,7 @@ export function toolTestResult(rawArgs: any, context: any): unknown {
     status = "issue";
   }
   touch(run, text);
+  run.last_route_id = route.id;
   assertFits(ROUTES, routeKey(run.id, route.id), route);
   assertFits(RUNS, run.id, run);
   putRoute(run.id, route);
