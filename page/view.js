@@ -343,6 +343,7 @@ export function createRunView(actions) {
   const seenActivity = new Set();
   let detailKey = null;
   let confirmDelete = false;
+  let actionsKey = null;
 
   const select = (id) => {
     ui.selected = id;
@@ -453,50 +454,57 @@ export function createRunView(actions) {
         h("b", { class: p.state, "data-phase": p.id, "data-state": p.state }, p.state === "done" ? "✓ " : null, p.label),
       );
     });
-    liveActions.replaceChildren();
-    append(liveActions, [
-      run.session_id
-        ? h(
-            "button",
-            {
-              class: "btn",
-              type: "button",
-              testid: "rt-open-session",
-              onclick: () => actions.onOpenSession(run.session_id),
-            },
-            icon("session"),
-            "Open planner session",
-          )
-        : null,
-      live
-        ? h("button", { class: "btn", type: "button", testid: "rt-cancel", onclick: () => actions.onCancel(run.id) }, "Cancel run")
-        : h(
-            "button",
-            {
-              class: "btn" + (confirmDelete ? " danger" : ""),
-              type: "button",
-              testid: "rt-delete",
-              // Two clicks delete; the button changes in place (a repaint
-              // here would drop focus and fire blur mid-click).
-              onclick: (e) => {
-                const btn = e.currentTarget;
-                if (!confirmDelete) {
-                  confirmDelete = true;
-                  btn.textContent = "Click again to delete";
-                  btn.classList.add("danger");
-                  return;
-                }
-                actions.onDelete(run.id);
+    // The buttons are rebuilt only when what they act on changes, so a
+    // refetch never swaps a button out from under a click.
+    const actKey = run.id + "|" + (run.session_id || "") + "|" + live;
+    if (actKey !== actionsKey) {
+      actionsKey = actKey;
+      confirmDelete = false;
+      liveActions.replaceChildren();
+      append(liveActions, [
+        run.session_id
+          ? h(
+              "button",
+              {
+                class: "btn",
+                type: "button",
+                testid: "rt-open-session",
+                onclick: () => actions.onOpenSession(run.session_id),
               },
-              onblur: (e) => {
-                confirmDelete = false;
-                e.currentTarget.textContent = "Delete run";
-                e.currentTarget.classList.remove("danger");
+              icon("session"),
+              "Open planner session",
+            )
+          : null,
+        live
+          ? h("button", { class: "btn", type: "button", testid: "rt-cancel", onclick: () => actions.onCancel(run.id) }, "Cancel run")
+          : h(
+              "button",
+              {
+                class: "btn" + (confirmDelete ? " danger" : ""),
+                type: "button",
+                testid: "rt-delete",
+                // Two clicks delete; the button changes in place (a repaint
+                // here would drop focus and fire blur mid-click).
+                onclick: (e) => {
+                  const btn = e.currentTarget;
+                  if (!confirmDelete) {
+                    confirmDelete = true;
+                    btn.textContent = "Click again to delete";
+                    btn.classList.add("danger");
+                    return;
+                  }
+                  actions.onDelete(run.id);
+                },
+                onblur: (e) => {
+                  confirmDelete = false;
+                  e.currentTarget.textContent = "Delete run";
+                  e.currentTarget.classList.remove("danger");
+                },
               },
-            },
-            confirmDelete ? "Click again to delete" : "Delete run",
-          ),
-    ]);
+              confirmDelete ? "Click again to delete" : "Delete run",
+            ),
+      ]);
+    }
     const notes = [];
     if (run.status === "failed")
       notes.push(h("div", { class: "err", role: "alert", testid: "rt-run-error" }, h("b", { text: "Run failed. " }), run.error || ""));

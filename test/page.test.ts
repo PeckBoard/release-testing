@@ -187,6 +187,8 @@ describe("run view", () => {
     v.select("R2");
     const r2Before = row(v.el, "R2");
     const r1Before = row(v.el, "R1");
+    const cancelBefore = v.el.querySelector('[data-testid="rt-cancel"]');
+    expect(cancelBefore).not.toBeNull();
     expect(rowsOf(v.el).some((r) => r.classList.contains("flash"))).toBe(false);
 
     // R1 gets a running test, R3 appears; R2 is untouched.
@@ -198,6 +200,7 @@ describe("run view", () => {
     v.update(detail(next, [sym("S1", "done", ["R1", "R2", "R3"])]));
 
     expect(v.ui.selected).toBe("R2");
+    expect(v.el.querySelector('[data-testid="rt-cancel"]')).toBe(cancelBefore); // buttons kept
     expect(row(v.el, "R2")).toBe(r2Before); // same element, not rebuilt
     expect(row(v.el, "R2").classList.contains("sel")).toBe(true);
     expect(row(v.el, "R2").classList.contains("flash")).toBe(false);
