@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test Plan Map — Design Mockup v2</title>
+<style>
+:root{--bg:#13151b;--panel:#1a1d25;--line:#272b36;--text:#e4e6ec;--dim:#8a91a3;--faint:#3a3f4d;
+  --red:#ef5350;--orange:#ff9800;--green:#4caf50;--blue:#42a5f5;--chg:#b39dfa}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+button,select{font:inherit;color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:20px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.dim{color:var(--dim)}
+/* header */
+.head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.head h1{font-size:18px;margin:0}
+.tabs{display:flex;gap:18px;margin:14px 0 0;border-bottom:1px solid var(--line)}
+.tab{background:none;border:0;border-bottom:2px solid transparent;padding:8px 0;cursor:pointer;color:var(--dim)}
+.tab.on{color:var(--text);border-color:var(--text)}
+.view{display:none;padding-top:20px}.view.on{display:block}
+/* verdict */
+.verdict{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-bottom:18px}
+.big{font-size:22px;font-weight:700}
+.bar{flex:1;min-width:200px;height:8px;border-radius:4px;overflow:hidden;display:flex;gap:2px}
+.bar i{height:100%}
+.filters{display:flex;gap:16px;flex-wrap:wrap}
+.f{cursor:pointer;user-select:none;display:inline-flex;gap:6px;align-items:center}
+.f.off{opacity:.35}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+/* table */
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:24px;align-items:start}
+@media(max-width:920px){.grid{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse}
+th{font-size:11px;font-weight:500;color:var(--dim);text-align:center;padding:0 0 8px;white-space:nowrap}
+th:first-child{text-align:left}
+th:last-child{text-align:right}
+td{padding:11px 0;border-top:1px solid var(--line);text-align:center;vertical-align:middle}
+td:first-child{text-align:left;padding-left:12px;border-left:3px solid transparent}
+td:last-child{text-align:right;padding-right:10px;white-space:nowrap;font-size:13px}
+tr.row{cursor:pointer}
+tr.row:hover td{background:rgba(255,255,255,.02)}
+tr.sel td{background:var(--panel)}
+.t{font-weight:600}
+.sub{font-size:12px;color:var(--dim)}
+.ic{width:18px;height:18px;display:inline-block;vertical-align:middle}
+.ic.none{color:var(--faint)}
+.ic.ok{color:var(--green)} .ic.plan{color:var(--orange);opacity:.9} .ic.bad{color:var(--blue)}
+.ic svg{width:18px;height:18px}
+.nil{color:var(--faint)}
+/* detail */
+.detail{background:var(--panel);border-radius:10px;padding:18px;position:sticky;top:16px}
+.detail h3{margin:0;font-size:15px}
+.lbl{font-size:11px;color:var(--dim);margin:18px 0 8px;text-transform:uppercase;letter-spacing:.06em}
+.step{display:grid;grid-template-columns:14px 1fr;gap:10px}
+.rail{display:flex;flex-direction:column;align-items:center}
+.rail b{width:8px;height:8px;border-radius:50%;background:currentColor;margin-top:7px}
+.rail i{flex:1;width:2px;background:currentColor;opacity:.35}
+.step:last-child .rail i{display:none}
+.step .x{padding-bottom:10px;color:var(--text)}
+.chg{color:var(--chg)}
+.test{padding:8px 0;border-top:1px solid var(--line)}
+.test:first-of-type{border-top:0;padding-top:0}
+.issue{border-left:3px solid var(--blue);padding:2px 0 2px 12px}
+.btn{background:none;border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+.btn:hover{border-color:var(--dim)}
+.btn.pri{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}
+/* lanes */
+.lane{display:grid;grid-template-columns:230px 1fr;gap:16px;padding:14px 0;border-top:1px solid var(--line);align-items:center;cursor:pointer}
+.lane:first-child{border-top:0}
+.chain{display:flex;align-items:center;flex-wrap:wrap;row-gap:6px}
+.node{white-space:nowrap}
+.seg{width:28px;height:2px;margin:0 8px;flex:none}
+.seg.dash{background:repeating-linear-gradient(90deg,currentColor 0 5px,transparent 5px 9px)!important}
+/* form */
+.form{max-width:640px}
+.form label{display:block;font-size:12px;color:var(--dim);margin:16px 0 5px}
+.form select{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:18px;font-size:12px;color:var(--dim);align-items:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>Test Plan Map</h1>
+    <span class="dim">shop-api · <span class="mono">main 4be21c7 → feature/refunds 9f3a1d2</span> · 14 files</span>
+    <span class="dim" style="margin-left:auto">Planner: writing test for R2 · <a href="#" style="color:inherit">open session</a></span>
+  </div>
+  <div class="tabs">
+    <button class="tab on" data-v="routes">Routes</button>
+    <button class="tab" data-v="paths">Paths</button>
+    <button class="tab" data-v="new">New Run</button>
+  </div>
+
+  <div class="view on" id="v-routes">
+    <div class="verdict">
+      <div class="big" id="big"></div>
+      <div class="bar" id="bar"></div>
+      <div class="filters" id="filters"></div>
+    </div>
+    <div class="grid">
+      <div>
+        <table id="tbl"></table>
+        <div class="legend">
+          <span>Icon color:</span>
+          <span style="color:var(--green)">● proven by a passing test</span>
+          <span style="color:var(--orange)">● planned</span>
+          <span style="color:var(--blue)">● found the issue</span>
+          <span>· not applicable</span>
+        </div>
+      </div>
+      <div class="detail" id="detail"></div>
+    </div>
+  </div>
+
+  <div class="view" id="v-paths">
+    <div class="dim" style="margin-bottom:8px">One line per route, from entry point to data. <span class="chg">Purple</span> = code changed by this commit.</div>
+    <div id="lanes"></div>
+  </div>
+
+  <div class="view" id="v-new">
+    <div class="form">
+      <div class="two">
+        <div><label>Folder</label><select><option>shop-platform</option></select></div>
+        <div><label>Repository</label><select><option>shop-api</option><option>shop-web</option></select></div>
+      </div>
+      <label>Worktree</label><select><option>.worktrees/refunds (feature/refunds)</option><option>main checkout</option></select>
+      <label>Compare</label><select><option>main with a branch commit</option><option>two commits on main</option></select>
+      <div class="two">
+        <div><label>Base</label><select><option>main @ 4be21c7 — Bump deps</option></select></div>
+        <div><label>Target</label><select><option>feature/refunds @ 9f3a1d2 — Add order refunds</option></select></div>
+      </div>
+      <label>Planner model</label><select><option>claude:claude-opus-5-5</option></select>
+      <div style="margin-top:22px"><button class="btn pri">Map Changed Routes</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ICON={
+ db:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></svg>',
+ code:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5M9 3 7 13"/></svg>',
+ grpc:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.5 13.6 4.7v6.6L8 14.5 2.4 11.3V4.7z"/><path d="M5 8h6M9 6l2 2-2 2"/></svg>',
+ http:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 5.5h10M9.5 3 12 5.5 9.5 8M14 10.5H4M6.5 8 4 10.5 6.5 13"/></svg>',
+ browser:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 5.5h13"/></svg>',
+ manual:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="4.5" r="2.5"/><path d="M3 14c0-2.8 2.2-5 5-5s5 2.2 5 5"/></svg>'
+};
+const P=['db','code','grpc','http','browser','manual'];
+const PL={db:'DB',code:'Code',grpc:'gRPC',http:'HTTP',browser:'Browser',manual:'Manual'};
+const ST={red:['No test','var(--red)'],orange:['Test planned','var(--orange)'],green:['Proven','var(--green)'],blue:['Issue found','var(--blue)']};
+// proof state per route: ok | plan | bad
+const R=[
+ {id:'R1',entry:'HTTP',title:'POST /api/orders/:id/refund',status:'green',p:{http:'ok',db:'ok',grpc:'ok',code:'ok'},
+  hops:[['refund_order','routes/orders.rs',1],['OrderService::refund','service/orders.rs',1],['PaymentsClient.Refund','clients/payments.rs',0],['orders table','',1]],
+  tests:[['tests/refund_http.rs','refund_marks_order_and_calls_payments','ok'],['unit','refund_rejects_unpaid','ok']]},
+ {id:'R2',entry:'Browser',title:'Orders page → Refund button',status:'orange',p:{browser:'plan',http:'plan'},
+  hops:[['RefundDialog','web/src/orders/RefundDialog.tsx',1],['api.refundOrder','web/src/api.ts',1],['refund_order','routes/orders.rs',1],['OrderService::refund','service/orders.rs',1],['orders table','',1]],
+  tests:[['e2e','orders-refund.spec.ts','plan']]},
+ {id:'R3',entry:'gRPC',title:'PaymentService.Refund',status:'blue',p:{grpc:'bad',db:'bad',manual:'bad'},
+  hops:[['PaymentService::refund','grpc/payments.rs',0],['ledger::reverse_entry','service/ledger.rs',1],['ledger table','',0]],
+  tests:[['manual','grpcurl Refund twice, same idempotency key','bad']],
+  issue:'The second call with the same idempotency key writes a second ledger row. service/ledger.rs:142 never checks the key.'},
+ {id:'R4',entry:'Job',title:'Nightly reconcile_refunds',status:'red',p:{},
+  hops:[['jobs::reconcile_refunds','jobs/reconcile.rs',0],['OrderService::refund','service/orders.rs',1],['orders table','',1]],tests:[]},
+ {id:'R5',entry:'HTTP',title:'GET /api/orders/:id',status:'green',p:{http:'ok',code:'ok'},
+  hops:[['get_order','routes/orders.rs',0],['OrderView::from','views/order.rs',1],['orders table','',1]],
+  tests:[['tests/orders_http.rs','get_order_includes_refunded_at','ok']]},
+ {id:'R6',entry:'Webhook',title:'payment.refunded webhook',status:'red',p:{},
+  hops:[['webhooks::payment_event','routes/webhooks.rs',0],['orders::apply_webhook','service/orders.rs',1],['orders table','',1]],tests:[]},
+ {id:'R7',entry:'Migration',title:'add_refunded_at',status:'orange',p:{db:'plan',manual:'plan'},
+  hops:[['2026_12_add_refunded_at','migrations/',1],['orders table','',1]],
+  tests:[['manual','run up + down on a seed DB copy, compare rows','plan']]}
+];
+let sel='R3',filt={red:1,orange:1,green:1,blue:1};
+const $=s=>document.querySelector(s);
+const dot=s=>`<span class="dot" style="background:${ST[s][1]}"></span>`;
+const RES={ok:['passed','var(--green)'],plan:['planned','var(--orange)'],bad:['failed','var(--blue)']};
+function summary(){
+  const n={red:0,orange:0,green:0,blue:0};R.forEach(r=>n[r.status]++);
+  $('#big').innerHTML=n.green===R.length?'<span style="color:var(--green)">Ready</span>':`Not ready <span class="dim" style="font-weight:400;font-size:15px">· ${n.green} of ${R.length} routes proven</span>`;
+  $('#bar').innerHTML=['green','blue','orange','red'].map(s=>`<i style="flex:${n[s]};background:${ST[s][1]}"></i>`).join('');
+  $('#filters').innerHTML=Object.keys(ST).map(s=>`<span class="f ${filt[s]?'':'off'}" data-f="${s}">${dot(s)}${n[s]} ${ST[s][0]}</span>`).join('');
+  document.querySelectorAll('[data-f]').forEach(c=>c.onclick=()=>{filt[c.dataset.f]^=1;render()});
+}
+function table(){
+  $('#tbl').innerHTML=`<tr><th>Route</th>${P.map(p=>`<th style="width:56px">${PL[p]}</th>`).join('')}<th style="width:120px">Status</th></tr>`+
+   R.filter(r=>filt[r.status]).map(r=>`<tr class="row ${r.id===sel?'sel':''}" data-r="${r.id}">
+     <td style="border-left-color:${ST[r.status][1]}"><div class="t">${r.title}</div><div class="sub">${r.id} · ${r.entry} · ${r.hops.length} steps, ${r.hops.filter(h=>h[2]).length} changed</div></td>
+     ${P.map(p=>r.p[p]?`<td><span class="ic ${r.p[p]}" title="${PL[p]}: ${RES[r.p[p]][0]}">${ICON[p]}</span></td>`:'<td class="nil">·</td>').join('')}
+     <td style="color:${ST[r.status][1]}">${ST[r.status][0]}</td></tr>`).join('');
+  document.querySelectorAll('[data-r]').forEach(e=>e.onclick=()=>{sel=e.dataset.r;show('routes');render()});
+}
+function detail(){
+  const r=R.find(x=>x.id===sel),c=ST[r.status][1];
+  $('#detail').innerHTML=`<div class="sub">${r.id} · ${r.entry}</div><h3>${r.title}</h3>
+   <div style="color:${c};margin-top:2px">${ST[r.status][0]}</div>
+   ${r.issue?`<div class="lbl">Issue</div><div class="issue">${r.issue}</div><div style="margin-top:10px;display:flex;gap:8px"><button class="btn">Create card</button><button class="btn">Retest</button></div>`:''}
+   <div class="lbl">Code path</div><div style="color:${c}">${r.hops.map(h=>`<div class="step"><div class="rail"><b></b><i></i></div><div class="x"><span class="mono ${h[2]?'chg':''}">${h[0]}</span>${h[2]?' <span class="sub chg">changed</span>':''}<div class="sub mono">${h[1]}</div></div></div>`).join('')}</div>
+   <div class="lbl">Tests</div>${r.tests.length?r.tests.map(t=>`<div class="test"><div style="display:flex;gap:10px"><span class="mono" style="flex:1">${t[1]}</span><span style="color:${RES[t[2]][1]}">${RES[t[2]][0]}</span></div><div class="sub">${t[0]}</div></div>`).join(''):'<div class="dim" style="margin-bottom:10px">None yet.</div><button class="btn">Ask planner for a test</button>'}`;
+}
+function lanes(){
+  $('#lanes').innerHTML=R.map(r=>{const c=ST[r.status][1];return `<div class="lane" data-r="${r.id}">
+    <div><div class="t">${dot(r.status)} &nbsp;${r.title}</div><div class="sub" style="margin-left:20px">${r.id} · ${ST[r.status][0]}</div></div>
+    <div class="chain mono" style="color:${c}"><span class="node dim">${r.entry}</span>${r.hops.map(h=>`<span class="seg ${r.status==='red'?'dash':''}" style="background:${c}"></span><span class="node ${h[2]?'chg':''}" style="${h[2]?'':'color:var(--text)'}">${h[0]}</span>`).join('')}</div></div>`}).join('');
+  document.querySelectorAll('.lane').forEach(e=>e.onclick=()=>{sel=e.dataset.r;show('routes');render()});
+}
+function render(){summary();table();detail();lanes()}
+function show(v){document.querySelectorAll('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v));document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.v===v))}
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>show(t.dataset.v));
+render();
+</script>
+</body>
+</html>
