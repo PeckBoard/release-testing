@@ -1,0 +1,16 @@
+{
+  "name": "peckboard-release-testing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PeckBoard plugin: map the code routes a commit changes, track a test for each, and show the result live so the owner can judge whether the commit may go to production.",
+  "scripts": {
+    "bundle": "node esbuild.js",
+    "build": "node esbuild.js && extism-js dist/index.js -i src/index.d.ts -o dist/plugin.wasm",
+    "test": "node esbuild.js && vitest run"
+  },
+  "devDependencies": {
+    "@extism/js-pdk": "^1.1.1",
+    "esbuild": "^0.23.1",
+    "vitest": "^2.1.9"
+  }
+}

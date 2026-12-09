@@ -22,7 +22,7 @@ Today there is no view that ties a diff to the routes it affects and to the test
 Facts the build relies on (checked on 2026-12-09 in the Peckboard repository):
 
 - `peck-plugins/pr-review/` is a TypeScript plugin compiled to WASM with `extism-js`, kept in its own git repository nested in the Peckboard checkout and ignored by the root `.gitignore`. It is the template for this plugin: session-backed, page plus MCP tools, document store.
-- A plugin page receives a `plugin-ui-event` message with event `plugin-data` whenever the plugin writes to its store (`peck-plugins/pr-review/page/main.js` line 75; core side `src/ws/plugin_ui.rs`). The frame names the collection only, so the page refetches.
+- A plugin page receives a `plugin-ui-event` message with event `plugin-data` when the plugin writes to its store through the host (`peck-plugins/pr-review/page/main.js` line 75; core side `src/ws/plugin_ui.rs`, `notify_plugin_data` in `src/plugin/host.rs`). The frame names the collection only, so the page refetches. It is a hint, not a guarantee: frames can be dropped and the socket can disconnect, so PR Review also polls. This page must do the same (see Live Updates).
 - Host functions are registered in `src/plugin/host.rs` (around lines 4880 to 5445). Among them: `peckboard_store_*`, `peckboard_list_folders`, `peckboard_list_models`, `peckboard_orchestrate_create_session`, `peckboard_orchestrate_send`, `peckboard_orchestrate_terminate`, `peckboard_create_card`, `peckboard_list_projects`, `peckboard_exec`.
 - Every host call a plugin makes must also be declared in `src/index.d.ts`, or it fails at runtime with "not a function" while vitest mocks hide it.
 
@@ -35,6 +35,21 @@ Unknowns, and how to settle them:
 | How a locally built `.wasm` is installed into a scratch Peckboard | Read `tmp-pf-verify.mjs` in the Peckboard root if it exists, and search `src/plugin/` for `PECKBOARD_PREINSTALL_PLUGINS` |
 | Where the plugin registry entry for `pr-review` lives | Search the Peckboard repository for `pr-review` in `*.json` |
 
+Answers (settled 2026-12-09 in step 1, from the code named and a live probe on a scratch Peckboard):
+
+| Unknown | Answer |
+| --- | --- |
+| `peckboard_exec` from a page request | **Yes.** It needs the `process_exec` permission. In an authenticated page request (`http.request.authed`) the host builds a full-authority caller context from the user (`UserContext::as_invocation`, `src/plugin/host.rs`), so the call is allowed. The page is global (sidebar), so the request carries no folder header and the working directory is the scratch `<data_dir>/plugin-exec` (`prepare_exec`). Point git at the repository with `-C <absolute path>`: the command is a bare allowlisted name (`git` is on `EXEC_ALLOWLIST`) and arguments are an argv array with no shell. Output is capped at 1 MiB per stream, default timeout 120 s. Probed live: `git -C <repo> log --oneline -3`, `worktree list --porcelain`, `for-each-ref refs/heads` and `rev-parse --show-toplevel` all returned exit 0 with real output through `GET /api/plugin-ui/release-testing/...`. It is refused when no request or tool call is in flight (for example inside `session.agent.ended`), so the watchdog must not run git. During an MCP tool call the working directory is the caller session's folder, and `-C` works the same way. Git cannot list sub-directories, and `peckboard_list_project_files` needs a folder scope the global page lacks, so to find repositories nested in a folder step 3 can run the allowlisted `node -e` with a bounded directory walk, or offer only the folder root plus `git worktree list`. |
+| Size limit of one store document | **256 KiB** of serialized JSON per document (`PLUGIN_DOC_MAX_BYTES`, checked in `encode_doc`; a larger put returns `data exceeds 262144 bytes`). Collection and key are each 1 to 256 bytes. Consequence for step 2: cap stored `evidence` and `issue.detail` excerpts (for example 4 KB each) and reject or trim before writing, so a run's `routes` document cannot overflow. |
+| Installing a locally built `.wasm` on a scratch Peckboard | Copy `dist/plugin.wasm` to `<data_dir>/plugins/release-testing.wasm` **before** boot (the file name is the plugin id), start the server with `PECKBOARD_NO_RESUME=1`, `PECKBOARD_BOOTSTRAP_USERNAME` / `PECKBOARD_BOOTSTRAP_PASSWORD` and a random `--port` / `--https-port`, log in (`POST /api/auth/login`), `POST /api/settings/setup/complete`, then approve the plugin with `POST /api/plugins/release-testing/approval {"decision":"approve"}`. `PECKBOARD_PREINSTALL_PLUGINS` (`src/plugin/crates.rs`) only seeds bundled crate plugins such as `mock`, not wasm files. `scripts/scratch-peckboard.mjs` in this repository does all of it; see the README. |
+| Registry entry for `pr-review` | `peck-plugins/_registry/registry.json` in the Peckboard checkout, a clone of `git@github.com:PeckBoard/plugins.git`. An entry has `id, name, author, homepage, description, version, tags, category, hooks, url` (the release asset, `https://github.com/PeckBoard/<repo>/releases/download/v<version>/<id>.wasm`), `sha256` and `min_peckboard`. Step 6 adds the `release-testing` entry there. |
+
+Also settled, by an independent plan review on 2026-12-09:
+
+- **Store listing.** `peckboard_store_list` loads a whole collection, across all runs (`src/db/crud/plugin_data.rs` lines 137 to 151). The data model below is split so no document nears the 256 KiB cap and the runs list never reads route documents.
+- **Caller identity.** A tool call carries the verified calling session id in `payload.context.sessionId` (`src/service/mcp_server/mod.rs` lines 520 to 528). A page request carries a verified user id.
+- **Watchdog input.** `session.agent.ended` carries the session id, outcome and reason only (`src/plugin/notify.rs` lines 59 to 87). It does not say whether the run made tool calls, so the plugin keeps its own progress counter, as PR Review does (`peck-plugins/pr-review/src/review.ts` lines 538 to 540 and 690 to 729).
+- **Cards.** `peckboard_create_card` and `peckboard_list_projects` work from an authenticated page request. A card created this way skips the normal creation hook and the board broadcast (`src/plugin/host.rs` lines 4113 to 4137), so the board shows it after its next refresh.
 ## Solution
 
 ```mermaid
@@ -61,15 +76,19 @@ Differences the real page must have: the side panel keeps the user's selected ro
 
 ### Data Model
 
-Store collections. One document per run in each, keyed by run id.
+Store collections. Documents are small and bounded so none can approach the 256 KiB cap.
 
-| Collection | Content |
-| --- | --- |
-| `runs` | `id, folder_id, repo_path, worktree_path, mode (branch or commits), base_ref, base_sha, target_ref, target_sha, model, session_id, status (mapping, testing, idle, failed, cancelled), phase (diff, trace, test), now, error, created_at, updated_at` |
-| `symbols` | `items[]: id, name, file, line, state (queued, tracing, done), route_ids[], acknowledged {reason, at}` |
-| `routes` | `items[]: id (R1…), key, entry_kind, title, hops[] {name, file, line, changed}, tests[], issue {summary, detail, file, line}` |
-| `activity` | newest 200 of `{at, text, status}` |
-| `session_index` | key = session id, value = `{run_id}` |
+| Collection | Key | Content |
+| --- | --- | --- |
+| `runs` | run id | `id, folder_id, repo_path, worktree_path, mode (branch or commits), base_ref, base_sha, target_ref, target_sha, model, session_id, started_by, status (mapping, testing, idle, failed, cancelled), phase (diff, trace, test), mapping_done, now, error, progress_seq, seq_at_last_end, idle_ends, route_ids[], counts, created_at, updated_at` |
+| `symbols` | run id | `items[]`: `id, name, file, line, side (base, target or both), state (queued, tracing, done), route_ids[], acknowledged {reason, at}`; at most 400 symbols |
+| `routes` | `<run id>:<route id>` | one route: `id (R1…), key, entry_kind, title, hops[] {name, file, line, changed}, tests[], issue {summary, detail, file, line}` |
+| `activity` | run id | newest 200 of `{at, text, status}` |
+| `session_index` | session id | `{run_id}` |
+
+Bounds, enforced in validation with an error that names the limit: 400 symbols per run, 300 routes per run, 30 hops per route, 20 tests per route, evidence and issue detail 4,000 characters each, names and titles 300 characters, one activity line 300 characters.
+
+Write order, so a failure between two writes never leaves a dangling reference: write the route document first, then add its id to `runs.route_ids` and to the symbol. Readers skip a listed route id whose document is missing. Delete removes route documents first and the run document last. `GET state` reads only `runs` (counts are kept on the run document), never the `routes` collection.
 
 A test is `{id, kind (unit, integration, e2e, browser, api, manual), name, command, proofs[], state (planned, running, passed, failed), evidence, finished_at}`. Proof kinds: `db, code, grpc, http, browser, manual`. Entry kinds: `http, grpc, browser, job, webhook, cli, migration, event, other`.
 
@@ -88,22 +107,27 @@ The plugin derives these; the planner never sets a route status directly. Put th
 - A proof icon takes the worst state among the route's tests that list that proof, in the order failed, running, planned, passed.
 - A test may become `passed` only with non-empty `evidence` (the command and an output excerpt, a browser run id, or the request and response). Reject the call otherwise.
 - A test that becomes `failed` must carry an issue summary.
-- Verdict is "Ready" only when mapping is finished, every route is proven, and every symbol with no route is acknowledged by the user with a reason. Otherwise "Not ready" with the counts.
+- A `passed` or `failed` result must state the commit it ran against; reject it unless that equals the run's `target_sha`.
+- Mapping is finished only when the planner moves the run to phase `test`. The plugin refuses that move while any symbol is still queued or tracing.
+- Verdict is "Ready" only when all of these hold: mapping is finished; there is at least one symbol; every route is proven; every symbol with no route has been accepted by the user with a reason. Accepting such a symbol is what lets the verdict turn Ready; nothing else does. Otherwise "Not ready" with the counts. `release_testing_finish` never changes the verdict.
+- The page words a Ready verdict as "Ready: all N routes found are proven". The plugin cannot detect a route the planner never reported, so the wording must not claim more.
 
 ### Planner Tools
 
-Only a run's own session may call these; resolve the run from the calling session id through `session_index`, as PR Review does.
+Only a run's own session may call these. Take the calling session id from the verified `payload.context.sessionId` and resolve the run through `session_index`, as PR Review does. Reject a call with no session id or with no index entry. Each accepted call increments `runs.progress_seq`.
 
 | Tool | Effect |
 | --- | --- |
 | `release_testing_phase({phase, note?, abort_reason?})` | sets phase and the live line; `abort_reason` fails the run |
-| `release_testing_set_symbols({base_sha, target_sha, symbols[]})` | records the changed symbols as queued |
+| `release_testing_set_symbols({base_sha, target_sha, symbols[]})` | records the changed symbols as queued; rejects shas that differ from the run's; symbols removed by the change are included with `side: base` |
 | `release_testing_trace({symbol_id, state, routes?[]})` | `tracing` marks the symbol; `done` upserts its routes (dedupe on `key`) and returns their ids; empty `routes` means no route found |
 | `release_testing_plan_test({route_id, kind, name, proofs[], command?})` | adds a planned test, returns its id |
-| `release_testing_test_result({test_id, state, evidence?, issue?})` | `running`, `passed` or `failed`, checked against the status rules |
+| `release_testing_test_result({test_id, state, commit?, evidence?, issue?})` | `running`, `passed` or `failed`, checked against the status rules |
 | `release_testing_finish({summary})` | run becomes idle |
 
 Any session: `release_testing_start`, `release_testing_list`, `release_testing_get`, `release_testing_cancel`. A planner session is refused `release_testing_start`.
+
+Access policy for `v0.1.0`, the same as PR Review: any signed-in user on the page and any session through the tools may list, read, start, cancel and delete runs; only a run's own planner session may write its symbols, routes and tests. The run records `started_by` (user id or session id). Test that a session other than the run's planner is refused every planner tool.
 
 Every tool call that changes something appends one activity line.
 
@@ -113,8 +137,9 @@ JSON under `/api/plugin-ui/release-testing/`. Errors return `400 {error}`.
 
 - `GET state` → `{runs, folders, models}`; runs newest first with status counts, without symbols, routes or activity.
 - `GET run?id=` → `{run, symbols, routes, activity, verdict}`; routes carry their derived status and proof states.
-- `GET options?folder_id=&repo=&worktree=` → repositories found in the folder, worktrees of the chosen repository, branches and the newest 100 commits.
-- `POST start {folder_id, repo_path, worktree_path, mode, base, target, model}` → `{run}`.
+- `GET options?folder_id=&repo=&worktree=` → repositories found in the folder, worktrees of the chosen repository, branches and the newest 100 commits. It runs fixed read-only git commands through `peckboard_exec` with `-C <absolute path>` (see the answers table above). The path must resolve inside the chosen folder; refs must be plain ref names; every value is its own argv item.
+- `GET projects` → `{projects}` for the issue-card picker.
+- `POST start {folder_id, repo_path, worktree_path, mode, base, target, model}` → `{run}`. The server resolves base and target to full shas and stores them before the session is created. It enforces the mode: `branch` needs base on the default branch and target a commit of another branch; `commits` needs both to be commits on the default branch with base an ancestor of target.
 - `POST cancel {id}`, `POST delete {id}` → `{ok: true}`.
 - `POST message {id, text}` → sends the text to the planner session.
 - `POST ack-symbol {id, symbol_id, reason}` → marks a symbol with no route as accepted.
@@ -124,24 +149,32 @@ JSON under `/api/plugin-ui/release-testing/`. Errors return `400 {error}`.
 
 The plugin creates one session per run, named `Release test: <target ref>`, with a system prompt made of a default prompt plus a fixed contract. The contract says:
 
-1. Never change the user's checkout or the chosen worktree. Read the diff with `git diff <base_sha>..<target_sha>`. To run tests, create a detached worktree at `release-testing-worktrees/<run_id>` inside the repository at the target commit, excluded through `.git/info/exclude`, and remove it at the end.
-2. Report the changed symbols first, then trace each one to every entry point that reaches it, using the graphify tools when available and reading code otherwise. Report each symbol as `tracing` before starting it and `done` when finished.
+1. Never change the user's checkout or the chosen worktree. Read the diff with `git diff <base_sha>..<target_sha>`. On the first tool call the plugin returns the ids of runs that are still live; run `git worktree prune` and remove any directory under `release-testing-worktrees/` that belongs to no live run. To read and run code, create a detached worktree at `release-testing-worktrees/<run_id>` inside the repository at the target commit, excluded through `.git/info/exclude`, and remove it before calling `release_testing_finish`.
+2. Report the changed symbols first, including symbols the change removed. Then trace each one to every entry point that reaches it. The graphify tools describe whatever the folder's checkout held when its graph was last built, which may not be the target commit: use them as a hint only, and confirm every step of a route by reading the code in the detached worktree at the target commit (and `git show <base_sha>:<file>` for removed code). Report each symbol as `tracing` before starting it and `done` when finished. Move to phase `test` only when every symbol is done.
 3. For each route, plan a test, report it, run it, and report the result with evidence. Prefer an existing test that already covers the route; otherwise write one in the detached worktree, or test by hand against a scratch instance.
 4. Never report `passed` without having run the test in this session.
 5. Call `release_testing_finish` when no more routes can be advanced, and say which are left and why.
 
-Watchdog on `session.agent.ended`, as in PR Review: if the run is not finished and the last run made no tool call, send one nudge; after two such runs in a row, fail the run with a clear error.
+Watchdog on `session.agent.ended`: the event does not say what the run did, so compare `runs.progress_seq` with `runs.seq_at_last_end`. If the run is not finished and the counter did not move, increment `idle_ends` and send one nudge; when `idle_ends` reaches 2, fail the run with a clear error. Any progress resets `idle_ends`. Then store the counter in `seq_at_last_end`. The watchdog must not run git: `peckboard_exec` is refused when no request or tool call is in flight.
+
+Cancel terminates the session, which is fire-and-forget, so the planner cannot be relied on to remove its worktree. Leftover worktrees are removed by the next run's planner (contract rule 1). The run page of a cancelled or failed run says that a worktree may remain and where.
+
+### Live Updates
+
+The page fetches on load, then refetches on every `plugin-data` event, at most one request per 300 ms during a burst with a final request after the burst ends. It also polls every 5 seconds while the open run is live (or any run on the list is live), and refetches when the event stream reconnects and when the tab becomes visible again. A missed final event must therefore correct itself within 5 seconds.
 
 ### Execution Steps
 
 Work happens in `peck-plugins/release-testing/` inside the Peckboard checkout. Commit and push to `main` of that repository only.
 
+Steps 3 and 4 run at the same time. Each of those two workers works in its own git worktree and branch so they do not share an index or build output: `git -C peck-plugins/release-testing worktree add .worktrees/step-3 -b step-3` (and `step-4`); add `.worktrees/` to the plugin's `.gitignore` if it is not there. Step 2 freezes the HTTP response shapes; a worker who must change one updates this file first. To land: rebase the branch on `origin/main`, run `npm test` and `./build.sh` in the worktree, push to `main`, then remove the worktree and branch. Whoever lands second does the rebase and reruns both checks.
+
 1. **Scaffold.** Copy the build setup from `peck-plugins/pr-review/` (`build.sh`, `esbuild.js`, `tsconfig.json`, `package.json`, `src/host.ts`, `src/index.d.ts`, `test/fakeHost.ts`, `test/ffi.test.ts`, `.gitignore`). Write a manifest with a sidebar entry "Release Testing" and an empty page. Pass: `./build.sh` writes `dist/plugin.wasm` and `npm test` passes.
 2. **State and tools.** Data model, status rules, validation, the six planner tools, `GET state` and `GET run`. Pass: vitest covers every row of the status table, each rejection, route dedupe, and the activity cap.
 3. **Start flow.** `GET options`, `POST start`, cancel, delete, session creation, prompt and contract, watchdog, the any-session tools. Pass: vitest with the fake host covers start, a refused planner-session start, cancel, and both watchdog branches; on a scratch Peckboard a run started from `POST start` creates a session that calls `release_testing_set_symbols`.
-4. **Page.** Runs list, New Run form, run view as in the designs, live through `plugin-data`. Pass: in a real browser, with a run driven by tool calls, a new route appears and a status changes without a reload, at desktop width and at 380 px, in light and dark.
+4. **Page.** Runs list, New Run form, run view as in the designs, live as the Live Updates section says. Pass: in a real browser, with a run driven by tool calls, a new route appears and a status changes without a reload within 2 seconds, at desktop width and at 380 px, in light and dark; and with the event stream blocked, the same change still shows within 6 seconds.
 5. **Actions.** Paths tab, Follow toggle, ask the planner for a test, retest, acknowledge a symbol with no route, create a card from an issue. Pass: each action checked in a real browser, plus vitest for the routes behind them.
-6. **Prove and release.** Run the plugin for real on a scratch Peckboard against a small sample repository with a known change, record the browser run, fix what breaks, then release `v0.1.0`. Pass: the recorded run shows mapping and testing live and ends with a correct verdict; the release asset exists on GitHub and its sha256 matches the registry entry.
+6. **Prove and release.** Run the plugin for real on a scratch Peckboard against a small sample repository with a known change and a written list of the exact routes expected, record the browser run, fix what breaks, then release `v0.1.0`. Pass: the recorded run shows mapping and testing live, reports exactly the expected routes, and ends with the expected verdict; the release asset exists on GitHub and its sha256 matches the registry entry. A run that misses an expected route is a failure of this step even if the page says Ready. The registry is its own repository (`peck-plugins/_registry/`, remote `PeckBoard/plugins`); the step 6 worker commits the entry there.
 
 If a step leaves partial state (a half-written store document, a leftover worktree, a scratch server), the worker removes it before finishing and says so in the card report.
 
@@ -169,9 +202,11 @@ Proposed by the designer, shown in the designs and not objected to:
 - Changed symbols with no route are listed and block "Ready" until the owner accepts each with a reason. Reason: tracing misses config, dynamic dispatch and SQL in strings.
 - Each status has a label as well as a color.
 
-Open, decide during the build and record here:
+Settled during the build:
 
-- Whether the New Run form can list repositories, worktrees and commits itself (needs `peckboard_exec` to allow git). If not, stop and ask the owner before choosing between a core change and plain validated ref inputs.
+- None. The New Run form question is settled: `peckboard_exec` runs `git -C <absolute path>` from the global page (probed live in step 1). Repositories nested in a folder are found with a bounded directory walk (see the answers table).
+
+Plan review: reviewed on 2026-12-09 by `codex:gpt-6.2-sol` (session 59905a30-be39-49d9-826a-4108b22cbbfb) against the first revision (commit 1e66972). It raised 9 findings; all are addressed in this revision, except that its doubt about running git from the global page was answered by step 1's live probe. This revision has not been reviewed again.
 
 Out of scope for `v0.1.0`: comparing two runs, re-running only the routes a new commit touched, posting results to GitHub.
 

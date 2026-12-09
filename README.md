@@ -15,4 +15,28 @@ Icons on each route show what a test proved: DB, code, gRPC, HTTP, browser, manu
 
 ## Status
 
-Not built yet. The build plan is in [docs/PLAN.md](docs/PLAN.md) and the designs are in `design/` (open the HTML files in a browser).
+Scaffold (PLAN.md step 1): the plugin installs, adds a "Release Testing" sidebar entry and shows an empty runs list. The build plan is in [docs/PLAN.md](docs/PLAN.md) and the designs are in `design/` (open the HTML files in a browser).
+
+## Build and Test
+
+Needs Node 20+ and `extism-js` on `PATH`.
+
+```bash
+npm install
+npm test      # vitest, including the check that every hostCall is declared in src/index.d.ts
+./build.sh    # writes dist/plugin.wasm
+```
+
+## Try It on a Scratch Peckboard
+
+From the Peckboard checkout root, with a built `target/verify/peckboard` (or `RT_BIN=<binary>`):
+
+```bash
+node peck-plugins/release-testing/scripts/scratch-peckboard.mjs
+```
+
+The script copies `dist/plugin.wasm` to `<data_dir>/plugins/release-testing.wasm` before boot, starts the server on a random port with a fresh data dir and HOME and `PECKBOARD_NO_RESUME=1`, logs in, completes setup, approves the plugin and registers a sample git repository as a folder. Connection details land in `tmp-rt-scratch/info.json`. Create `tmp-rt-scratch/stop` to stop that server and delete its data; then remove `tmp-rt-scratch/`.
+
+## Release
+
+Bump `version` in `package.json`, commit, and push a matching tag (`v0.1.0`). `.github/workflows/release.yml` tests, builds and attaches `release-testing.wasm` to the GitHub release and prints its sha256 for the registry entry in `PeckBoard/plugins`.

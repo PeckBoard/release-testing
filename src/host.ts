@@ -1,0 +1,96 @@
+// FFI layer: the Peckboard core host functions this plugin calls, and the
+// host_call marshaling helper. Host calls are kept LAZY (inside functions) so
+// the pure modules load under vitest without an Extism runtime.
+//
+// KEEP IN SYNC with src/index.d.ts: an undeclared host call traps at runtime
+// with "not a function" (test/ffi.test.ts guards it).
+
+type HostFn = (offset: bigint) => bigint;
+
+/// Call a host function and parse its JSON response, surfacing an
+/// `{"error": ...}` envelope (or a trap) as a thrown Error.
+export function hostCall(name: string, input: unknown): any {
+  const f = (Host.getFunctions() as Record<string, HostFn>)[name];
+  if (typeof f !== "function") {
+    throw new Error(`host function ${name} is not available`);
+  }
+  const mem = Memory.fromString(JSON.stringify(input));
+  const out = f(mem.offset);
+  const parsed = JSON.parse(Memory.find(out).readString());
+  if (parsed && parsed.error !== undefined && parsed.error !== null) {
+    throw new Error(String(parsed.error));
+  }
+  return parsed;
+}
+
+// ── Plugin document store (data_store permission) ────────────────────────────
+// One document is capped at 256 KiB by core (PLUGIN_DOC_MAX_BYTES).
+
+export function storePut(collection: string, key: string, data: unknown): void {
+  hostCall("peckboard_store_put", { collection, key, data });
+}
+
+export function storeGet(collection: string, key: string): any {
+  const result = hostCall("peckboard_store_get", { collection, key });
+  return result?.value ?? null;
+}
+
+export function storeList(collection: string): { key: string; value: any }[] {
+  const result = hostCall("peckboard_store_list", { collection });
+  return Array.isArray(result?.items) ? result.items : [];
+}
+
+export function storeDelete(collection: string, key: string): void {
+  hostCall("peckboard_store_delete", { collection, key });
+}
+
+// ── Folders (ungated) ───────────────────────────────────────────────────────
+
+export interface Folder {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export function listFolders(): Folder[] {
+  const result = hostCall("peckboard_list_folders", {});
+  return Array.isArray(result?.folders) ? result.folders : [];
+}
+
+// ── Models (models_read permission) ─────────────────────────────────────────
+
+export interface ModelChoice {
+  id: string;
+  display_name: string;
+  provider: string;
+  account_id: string | null;
+  thinking: boolean;
+  tier: number;
+}
+
+export function listModels(): ModelChoice[] {
+  const result = hostCall("peckboard_list_models", {});
+  return Array.isArray(result?.models) ? result.models : [];
+}
+
+// ── Commands (process_exec permission) ──────────────────────────────────────
+// Allowlisted bare executable (git among them), argv only, no shell. From a
+// page request on this global sidebar page there is no folder scope, so the
+// cwd is core's scratch `<data_dir>/plugin-exec`; git must be pointed at the
+// repository with `-C <absolute path>`. Refused outside a tool call or an
+// authenticated page request (e.g. inside `session.agent.ended`).
+
+export interface ExecResult {
+  exit_code: number | null;
+  stdout: string;
+  stderr: string;
+  stdout_truncated: boolean;
+  stderr_truncated: boolean;
+  timed_out: boolean;
+}
+
+export function exec(command: string, args: string[], timeoutSecs?: number): ExecResult {
+  const input: Record<string, unknown> = { command, args };
+  if (timeoutSecs !== undefined) input.timeout_secs = timeoutSecs;
+  return hostCall("peckboard_exec", input) as ExecResult;
+}
