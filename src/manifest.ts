@@ -7,7 +7,7 @@
 import { version as VERSION } from "../package.json";
 import { PAGE_PATH, UI_ROUTES } from "./http";
 import { PLANNER_TOOL_SCHEMAS } from "./tools";
-import { SESSION_TOOL_SCHEMAS } from "./runs";
+import { SESSION_TOOL_SCHEMAS } from "./sessionTools";
 
 /// Core takes a plugin's id from its wasm file name (`release-testing.wasm`)
 /// and its display name from the registry entry; both are also stated here so

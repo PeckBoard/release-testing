@@ -4,14 +4,15 @@
 import { skip, allow, cancel, errMsg } from "./verdict";
 import { serveHttp, serveAuthed } from "./http";
 import { PLANNER_TOOLS, callerSessionId } from "./tools";
-import { SESSION_TOOLS, liveRunIds, onAgentEnded } from "./runs";
+import { liveRunIds, onAgentEnded } from "./runs";
+import { SESSION_TOOLS } from "./sessionTools";
 import { getRun, getSessionRunId } from "./store";
 import { WORKTREES_DIR } from "./prompt";
 
 /// The agent-facing tools, keyed by the name declared in the manifest. Each
 /// takes the caller `context` as its second argument; core builds it from the
 /// verified ToolCallContext, so a planner-session guard cannot be forged.
-/// The six planner tools (step 2) and the four any-session tools (step 3).
+/// The six planner tools (step 2) and the any-session tools (sessionTools.ts).
 export const TOOLS: Record<string, (args: any, context: any) => any> = { ...PLANNER_TOOLS, ...SESSION_TOOLS };
 
 /// Whether this call is the planner's first accepted tool call (its run's

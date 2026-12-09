@@ -289,8 +289,17 @@ export function branchesContaining(repo: string, sha: string): string[] {
 export function requireFolder(folderId: unknown): Folder {
   const id = typeof folderId === "string" ? folderId.trim() : "";
   if (!id) throw new Error("folder_id is required");
-  const folder = listFolders().find((f) => f.id === id);
-  if (!folder) throw new Error(`folder ${id} not found`);
+  const folders = listFolders();
+  const folder = folders.find((f) => f.id === id);
+  if (!folder) {
+    const shown = folders.slice(0, 20).map((f) => `${f.id} (${f.name})`);
+    throw new Error(
+      `folder ${id} not found` +
+        (shown.length
+          ? `; folders: ${shown.join(", ")}${folders.length > 20 ? ` and ${folders.length - 20} more` : ""}`
+          : ""),
+    );
+  }
   return folder;
 }
 

@@ -59,7 +59,8 @@ into `src/generated/pageBundle.ts` (not committed) and then the plugin into
 | `src/runs.ts` | Start, cancel, delete, message, watchdog, any-session tools |
 | `src/tools.ts` | The six planner tools and their validation |
 | `src/actions.ts` | Accept a symbol, create a card from an issue, project list |
-| `src/status.ts` | Status rules: route status, proof icons, counts, verdict (pure) |
+| `src/runs.ts` | Start, cancel, delete, message, watchdog, missing-session checks |
+| `src/sessionTools.ts` | The any-session MCP tools (create, read, manage) and their schemas |
 | `src/store.ts` | Document layout, size checks, write and delete order |
 | `src/prompt.ts` | Planner prompt, fixed contract, kickoff and nudge messages |
 | `src/types.ts` | Data model, enums and size limits |
@@ -103,14 +104,68 @@ Full shapes are in [docs/PLAN.md](docs/PLAN.md), HTTP Routes.
 
 A planner session is refused `release_testing_start`, so runs never recurse.
 
-### Reporting Back (Planner Session Only)
+### Any Session: Create, Read and Manage Runs
 
-Each tool resolves the run from the **calling session's id** (the
-`session_index` collection), so only a run's own planner can write to it.
+Every Peckboard session can drive Release Testing through these tools. They
+call the same code as the page's routes, so they show the statuses the page
+shows. Results are JSON, small by default, carry a `page_hint` naming the page,
+and say when a list or a text was cut (`cut`, `evidence_cut`, …; page with
+`offset`). Unknown arguments, runs, routes, symbols and filter values are
+refused with the valid choices.
 
-- `release_testing_phase({phase, note?, abort_reason?})`: `diff`, `trace` or
-  `test`. Moving to `test` ends mapping and is refused while a symbol is still
-  queued or tracing. A note in the current phase only updates the live line
+Create:
+
+- `release_testing_options({folder_id?, repo?, worktree?, ref?, commit_limit?})`:
+  repositories in the folder (default: the caller's), worktrees, branches, the
+  newest commits of `ref` and of the default branch (30 each by default, at
+  most 100), the planner models and the default model. Same data as
+  `GET options`.
+- `release_testing_start({mode, base, target, folder_id?, repo_path?, worktree_path?, model?})`:
+  starts a run; the folder defaults to the caller's. A wrong repository, ref or
+  model is refused with the valid choices.
+
+Read:
+
+- `release_testing_list({status?, limit?})`: runs, newest first, with verdict
+  and counts.
+- `release_testing_status({id})`: compact, for polling: status, phase, live
+  line, verdict text and reasons, counts, symbols traced / total, route ids by
+  status, planner session, `run_error`, `updated_at`.
+- `release_testing_routes({id, status?, entry_kind?, limit?, offset?})`: every
+  route (at most 300 per call): status, proof states, hop and changed-hop
+  counts, test count, issue summary.
+- `release_testing_route({id, route_id})`: one route in full: hops, tests
+  (command, evidence, commit, `finished_at`), issue, card and which planner
+  action applies.
+- `release_testing_paths({id, route_id?, limit?, offset?})`: the Paths tab:
+  ordered hops `{name, file, line, changed}` per route (50 routes per call by
+  default).
+- `release_testing_results({id, state?, route_id?, limit?, offset?, evidence_limit?})`:
+  every test across the run plus the issues; evidence and issue detail cut at
+  2,000 characters by default (`evidence_limit` up to 4,000), 50 tests per call
+  by default.
+- `release_testing_symbols({id, state?, limit?, offset?})`: changed symbols
+  with state, side, routes and acceptance; `state: no_route` lists the traced
+  symbols no route reaches (`needs_acceptance` marks those blocking Ready).
+- `release_testing_activity({id, limit?})`: newest activity lines (30 by
+  default, at most 200).
+- `release_testing_get({id})`: the whole run as `GET run` returns it (20
+  activity lines).
+
+Manage (refused to every Release Testing planner session, so runs never
+recurse and a planner never manages runs):
+
+- `release_testing_cancel({id})`: stops the planner, marks the run cancelled.
+- `release_testing_delete({id})`: the page's Delete; a live run is refused
+  (cancel first). The planner session's transcript stays.
+- `release_testing_message({id, text})`: text to the planner (4,000
+  characters at most), signed with the calling session.
+- `release_testing_request_test({id, route_id})` and
+  `release_testing_retest({id, route_id})`: the exact messages and refusals of
+  the page's "Ask planner for a test" and "Retest".
+- `release_testing_accept_symbol({id, symbol_id, reason})`: the page's Accept.
+- `release_testing_issue_card({id, route_id, project_id})`: the page's Create
+  card; `release_testing_projects()` lists the projects.
   (for example that it waits for you to approve a command).
 - `release_testing_set_symbols({base_sha, target_sha, symbols[]})`: the changed
   symbols, recorded as queued (`S1`, `S2`, …).
@@ -170,9 +225,16 @@ directory). Create `tmp-rt-scratch/stop` to stop that server and delete its
 data; then remove `tmp-rt-scratch/`. A scratch instance has no Claude account,
 so use it with mock models.
 
+With the scratch server up, `node peck-plugins/release-testing/scripts/mcp-smoke.mjs
+tmp-rt-scratch/info.json` checks every any-session tool through core's `/mcp`:
+it opens a `mock:block` session, starts a run from `release_testing_options`,
+drives the planner tools with the planner session's own MCP token and compares
+every read tool with `GET run`. `--status-only` only checks that the tools are
+listed and answer (for an install from the registry).
+
 ## Release
 
-Bump `version` in `package.json`, commit, and push a matching tag (`v0.1.0`).
+Bump `version` in `package.json`, commit, and push a matching tag (`v0.2.0`).
 `.github/workflows/release.yml` tests, builds and attaches
 `release-testing.wasm` to the GitHub release and prints its sha256 for the
 registry entry in `PeckBoard/plugins`.

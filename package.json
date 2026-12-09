@@ -1,6 +1,6 @@
 {
   "name": "peckboard-release-testing",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "PeckBoard plugin: map the code routes a commit changes, track a test for each, and show the result live so the owner can judge whether the commit may go to production.",
   "scripts": {

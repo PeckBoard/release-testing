@@ -3,7 +3,7 @@ import { BASE_SHA, TARGET_SHA, callTool, get, ok, refused, seedRun, seedSymbolAn
 import { hostCalls } from "./fakeHost";
 import { manifestObject } from "../src/manifest";
 import { PLANNER_TOOLS } from "../src/tools";
-import { SESSION_TOOLS } from "../src/runs";
+import { SESSION_TOOLS } from "../src/sessionTools";
 import { appendActivity, DOC_BUDGET_BYTES, utf8Bytes } from "../src/store";
 import { LIMITS } from "../src/types";
 
@@ -33,12 +33,12 @@ function httpRoute(key = "POST /orders/:id/refund", extraHop?: any) {
 }
 
 describe("manifest tools", () => {
-  it("declares the six planner tools and the four any-session tools with object schemas", () => {
+  it("declares the six planner tools and the any-session tools with object schemas", () => {
     const tools: any[] = (manifestObject() as any).mcp_tools;
     expect(tools.map((t) => t.name).sort()).toEqual(
       [...Object.keys(PLANNER_TOOLS), ...Object.keys(SESSION_TOOLS)].sort(),
     );
-    expect(tools).toHaveLength(10);
+    expect(tools).toHaveLength(6 + 19);
     for (const t of tools) {
       expect(t.description.length).toBeGreaterThan(60);
       expect(t.input_schema.type).toBe("object");

@@ -25,7 +25,7 @@ describe("manifest", () => {
     expect(m.id).toBe("release-testing");
     expect(m.name).toBe("Release Testing");
     expect(m.version).toBe(version);
-    expect(m.version).toBe("0.1.0");
+    expect(m.version).toBe("0.2.0");
     expect(m.description.length).toBeGreaterThan(20);
     expect(m.repository).toBe("https://github.com/PeckBoard/release-testing");
   });

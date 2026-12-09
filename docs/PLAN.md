@@ -6,7 +6,7 @@ This file is the source of truth for the build. Cards point at sections of it. I
 
 The owner of a Peckboard install wants to know whether a target commit is safe to send to production. They pick a repository, a worktree and two commits. A planner session then finds every code route the change touches, plans and runs a test for each one, and the page shows the result live as it happens.
 
-Deliverable: a Peckboard plugin named `release-testing`, stored in `git@github.com:PeckBoard/release-testing.git`, released as `v0.1.0`.
+Deliverable: a Peckboard plugin named `release-testing`, stored in `git@github.com:PeckBoard/release-testing.git`, released as `v0.1.0`; `v0.2.0` adds the any-session MCP tools (step 7).
 
 Success, as the owner sees it:
 
@@ -149,11 +149,38 @@ Contract details settled in step 2 (`src/tools.ts`; the manifest schemas carry t
 - `finish`: stores `summary`, status `idle`. Returns `{ok, run_id, status, verdict (text), reasons}`.
 - Tool code lives in `src/tools.ts` (`PLANNER_TOOLS`, `PLANNER_TOOL_SCHEMAS`); step 3 adds its tools beside them in `TOOLS` (`src/lib.ts`) and the manifest. Tests seed a run with `test/seed.ts` (`seedRun`, `callTool`, `ok`, `refused`, `get`, `seedSymbolAndRoute`).
 
-Any session: `release_testing_start`, `release_testing_list`, `release_testing_get`, `release_testing_cancel`. A planner session is refused `release_testing_start`.
+Any session (`v0.1.0`): `release_testing_start`, `release_testing_list`, `release_testing_get`, `release_testing_cancel`. A planner session is refused `release_testing_start`. `v0.2.0` adds the tools in Any-Session Tools below.
 
-Access policy for `v0.1.0`, the same as PR Review: any signed-in user on the page and any session through the tools may list, read, start, cancel and delete runs; only a run's own planner session may write its symbols, routes and tests. The run records `started_by` (user id or session id). Test that a session other than the run's planner is refused every planner tool.
+Access policy (since `v0.1.0`), the same as PR Review: any signed-in user on the page and any session through the tools may list, read, start, cancel and delete runs (a planner session may only read, since `v0.2.0`); only a run's own planner session may write its symbols, routes and tests. The run records `started_by` (user id or session id). Test that a session other than the run's planner is refused every planner tool.
 
 Every tool call that changes something appends one activity line.
+
+### Any-Session Tools (v0.2.0)
+
+Added 2026-12-09 at the owner's request: any Peckboard session can create, read and manage runs through MCP tools. Code: `src/sessionTools.ts` (`SESSION_TOOLS`, `SESSION_TOOL_SCHEMAS`; the four `v0.1.0` tools moved there from `src/runs.ts`). The tools call the functions the HTTP routes use (`gitOptions`, `startRun`, `runDetailChecked` = `GET run` with its missing-session check, `cancelRun`, `deleteRun`, `messageRun`, `ackSymbol`, `issueCard`, `pageProjects`); the planner-message tools import `askTestMessage`, `retestMessage`, `plannerAction` and `plannerBlockReason` from `page/util.js`, so a tool and the page cannot drift.
+
+| Tool | Result |
+| --- | --- |
+| `release_testing_options({folder_id?, repo?, worktree?, ref?, commit_limit?})` | `GET options` data (folder defaults to the caller's), commit lists cut to `commit_limit` (default 30, max 100) with `commits_cut` / `base_commits_cut`, branches cut at 200 (`branches_cut`), `modes`, `models` (no Fable), `default_model`, `how_to_start` |
+| `release_testing_start` | as in `v0.1.0`; errors name the choices: folders, repositories, worktrees, branches (for a ref that is not a commit) and models (no Fable) |
+| `release_testing_list({status?, limit?})` | as in `v0.1.0` plus `total`, `cut` |
+| `release_testing_status({id})` | `id, status, live, phase, mapping_done, now, verdict {ready, text, reasons}, counts, symbols {traced, total}, routes_by_status {untested, planned, running, proven, issue: [ids]}, base_ref, target_ref, target_sha, session_id, session_gone, last_route_id, run_error, summary (1,000 characters, summary_cut), updated_at`. The run's error is `run_error`, because a tool result with an `error` key reads as a refused call |
+| `release_testing_routes({id, status?, entry_kind?, limit?, offset?})` | per route `id, title, entry_kind, status, proofs (only the kinds a test lists), hops, changed_hops, tests, issue (summary), issue_card (card id)`; at most 300 per call |
+| `release_testing_route({id, route_id})` | the route as `GET run` has it (hops, tests with evidence in full, issue, issue card) plus `planner_action` (`ask`, `retest` or null) |
+| `release_testing_paths({id, route_id?, limit?, offset?})` | per route `id, title, entry_kind, status, hops[] {name, file, line, changed}`; 50 routes per call by default, 300 at most |
+| `release_testing_results({id, state?, route_id?, limit?, offset?, evidence_limit?})` | every test (`route_id, route_title, route_status, test_id, name, kind, state, proofs, command, evidence, evidence_cut, evidence_length, commit, finished_at`) and every issue (`route_id, route_title, summary, file, line, detail, detail_cut, card`); evidence and detail cut at 2,000 characters by default (up to 4,000), 50 tests per call by default, 300 at most |
+| `release_testing_symbols({id, state?, limit?, offset?})` | symbols with `route_ids`, `acknowledged`, `needs_acceptance`; `state` is queued, tracing, done or `no_route`; 200 per call by default, 400 at most |
+| `release_testing_activity({id, limit?})` | newest lines, 30 by default, 200 at most |
+| `release_testing_get({id})` | as in `v0.1.0` (`GET run` with 20 activity lines) |
+| `release_testing_cancel({id})` | as in `v0.1.0` |
+| `release_testing_delete({id})` | `{ok, id, deleted}`; a live run is refused: "cancel it first with release_testing_cancel" |
+| `release_testing_message({id, text})` | `messageRun` signed "session <id>" (message header and activity line) |
+| `release_testing_request_test` / `release_testing_retest({id, route_id})` | the page's message; refused with `plannerBlockReason` (failed, cancelled, session gone) and when the route's `plannerAction` is not `ask` / `retest` |
+| `release_testing_accept_symbol({id, symbol_id, reason})` | `ackSymbol`; `{ok, symbol_id, verdict}` |
+| `release_testing_issue_card({id, route_id, project_id})` | `issueCard`; `{ok, card}` |
+| `release_testing_projects()` | `GET projects` |
+
+Rules: every tool refuses unknown arguments and out-of-range `limit` / `offset` / filter values, naming the valid ones; an unknown run says to call `release_testing_list`, an unknown route lists the run's route ids. Every result carries `page_hint`. List results say `total`, `returned` and `cut`. Every management tool (start, cancel, delete, message, request_test, retest, accept_symbol, issue_card) is refused to any session that has a `session_index` entry (a planner); the read tools and `release_testing_projects` stay open to it. Read tools run the `GET run` missing-session check, so a live run whose planner is gone reads as failed, as on the page. Tests: `test/sessionTools.test.ts` and the options/start part of `test/start.test.ts`; live check: `scripts/mcp-smoke.mjs`.
 
 ### HTTP Routes
 
@@ -182,7 +209,7 @@ The plugin creates one session per run, named `Release test: <target ref>`, with
 4. Never report `passed` without having run the test in this session.
 5. Call `release_testing_finish` when no more routes can be advanced, and say which are left and why.
 
-Watchdog on `session.agent.ended`: the event does not say what the run did, so compare `runs.progress_seq` with `runs.seq_at_last_end`. If the run is not finished and the counter did not move, increment `idle_ends` and send one nudge; when `idle_ends` reaches 2, fail the run with a clear error. Any progress resets `idle_ends`. Then store the counter in `seq_at_last_end`. The watchdog must not run git: `peckboard_exec` is refused when no request or tool call is in flight. Implemented in `src/runs.ts` (`onAgentEnded`); the prompt, kickoff and nudge texts are in `src/prompt.ts`. The any-session tools (`release_testing_start`, `_list`, `_get`, `_cancel`) are in `src/runs.ts` beside them; `_start` defaults `folder_id` to the caller's folder and is refused to any session that has a `session_index` entry.
+Watchdog on `session.agent.ended`: the event does not say what the run did, so compare `runs.progress_seq` with `runs.seq_at_last_end`. If the run is not finished and the counter did not move, increment `idle_ends` and send one nudge; when `idle_ends` reaches 2, fail the run with a clear error. Any progress resets `idle_ends`. Then store the counter in `seq_at_last_end`. The watchdog must not run git: `peckboard_exec` is refused when no request or tool call is in flight. Implemented in `src/runs.ts` (`onAgentEnded`); the prompt, kickoff and nudge texts are in `src/prompt.ts`. The any-session tools are in `src/sessionTools.ts` (see Any-Session Tools); `_start` defaults `folder_id` to the caller's folder and is refused to any session that has a `session_index` entry.
 
 Cancel terminates the session, which is fire-and-forget, so the planner cannot be relied on to remove its worktree. Leftover worktrees are removed by the next run's planner (contract rule 1). The run page of a cancelled or failed run says that a worktree may remain and where.
 
@@ -214,6 +241,8 @@ Steps 3 and 4 run at the same time. Each of those two workers works in its own g
    Outcome (2026-12-09). The owner moved the real run to the provider test instance (a scratch Peckboard has no Claude account). Sample repository: an HTTP handler `POST /quote` (`handleQuote`), a scheduled job `nightly_invoices` (`scheduledJobs` → `runNightlyInvoices`), both calling the service function `computeTotal`, a config file and a unit test for the handler. The second commit changed `computeTotal` to price in whole cents and dropped its `qty ?? 1` default, and flipped the unused config key `features.giftWrap`. The handler rejects a missing `qty`, but the job's pending orders have lines without one, so only the job route breaks (amounts become NaN). Expected: symbols `computeTotal` (routes HTTP and job) and `features.giftWrap` (no route); `POST /quote` proven; `job nightly_invoices` issue; verdict Not ready.
 
    Two full runs with `claude:claude-opus-5-5`, both started from the New Run form, both ended with exactly that outcome. Run 1 showed what to fix: the planner reported symbols straight from queued to done (the page never showed a symbol tracing), marked tests running long before they ran, and stalled on command approvals with nothing on the page saying so. Fixes (commit 705f0f3): `trace` `done` is refused for a queued symbol; a `phase` note in the current phase is the live line on its own; the prompt asks for one symbol at a time, `running` right before a test runs, few commands, and an approval-wait note; the nudge says the same. Run 2 (the final run) showed each symbol tracing then done, both routes, the approval wait on the live line, R1 proven by the existing unit test plus a real HTTP request, R2 failed with the NaN issue, and the planner removed its worktree. The final checks on it (accept the config symbol, create a card from the issue, Cancel and Delete on a short third run, 380 px light and dark) passed. Not exercised with a real model: Retest and Ask planner for a test (checked with tool-driven runs in step 5).
+
+7. **Any-session MCP tools and release `v0.2.0`** (owner request, 2026-12-09). The tools in Any-Session Tools, vitest for each (happy path on a seeded run, filters, paging and truncation flags, refusals, statuses equal to `GET run`), README Agent Tools, then release `v0.2.0` and its registry entry. Outcome (2026-12-09): `npm test` passes (165 tests); `scripts/mcp-smoke.mjs` on a scratch Peckboard called every tool through core's `/mcp` from an ordinary session (35 checks: options equal to `GET options`, start from the picked options, every read tool equal to `GET run`, every management tool and its refusals, a planner refused management). A scratch session's MCP token works only while its turn runs and the scratch planner model (a mock) ends its turn at once, so the script switches the planner session to `mock:block` and drives the planner tools with that turn's token.
 
 If a step leaves partial state (a half-written store document, a leftover worktree, a scratch server), the worker removes it before finishing and says so in the card report.
 

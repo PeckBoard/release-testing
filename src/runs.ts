@@ -1,7 +1,7 @@
 // Run lifecycle (PLAN.md, Execution Steps step 3): `POST start`, cancel,
-// delete, message, the planner watchdog on `session.agent.ended`, the
-// missing-session check on `GET state`, and the any-session tools
-// (`release_testing_start`, `_list`, `_get`, `_cancel`).
+// delete, message, the planner watchdog on `session.agent.ended` and the
+// missing-session check on `GET state` / `GET run`. The any-session MCP tools
+// that drive these live in `sessionTools.ts`.
 
 import { type ModelChoice, listModels, orchestrateCreateSession, orchestrateSend, orchestrateTerminate, sessionExists } from "./host";
 import {
@@ -32,7 +32,7 @@ import {
   putRun,
   putSessionIndex,
 } from "./store";
-import { runDetail, runSummary } from "./state";
+import { runDetail } from "./state";
 import { type Mode, type Run, LIMITS, MODES, emptyCounts } from "./types";
 import { errMsg } from "./verdict";
 
@@ -83,7 +83,7 @@ export function failRun(run: Run, reason: string): void {
 
 // ── Models ──────────────────────────────────────────────────────────────────
 
-function safeModels(): ModelChoice[] {
+export function safeModels(): ModelChoice[] {
   try {
     return listModels();
   } catch (_e) {
@@ -108,7 +108,11 @@ function chooseModel(model: unknown): string {
   const wanted = str(model);
   if (wanted) {
     if (models.length && !models.some((m) => m.id === wanted)) {
-      throw new Error(`model ${wanted} is not an available thinking model`);
+      const ids = models.map((m) => m.id).filter((id) => !/fable/i.test(id));
+      throw new Error(
+        `model ${wanted} is not an available thinking model; available: ${ids.slice(0, 30).join(", ")}` +
+          (ids.length > 30 ? ` and ${ids.length - 30} more` : ""),
+      );
     }
     return wanted;
   }
@@ -165,10 +169,22 @@ export function startRun(body: StartInput, startedBy: string): Run {
 
   const names = listBranchNames(repo.path).map((b) => b.name);
   const def = defaultBranch(repo.path, names, worktrees.find((w) => w.main)?.branch ?? null);
-  if (!def) throw new Error(`repository ${repo.path} has no branches`);
-
-  const baseSha = resolveCommit(repo.path, "base", base);
-  const targetSha = resolveCommit(repo.path, "target", target);
+  const refHint = (): string => {
+    const shown = names.slice(0, 20).join(", ");
+    return (
+      `; branches: ${shown || "none"}${names.length > 20 ? ` and ${names.length - 20} more` : ""}` +
+      ", or a commit sha (release_testing_options lists recent commits)"
+    );
+  };
+  const resolve = (field: string, ref: string): string => {
+    try {
+      return resolveCommit(repo.path, field, ref);
+    } catch (e) {
+      throw new Error(errMsg(e) + refHint());
+    }
+  };
+  const baseSha = resolve("base", base);
+  const targetSha = resolve("target", target);
   if (baseSha === targetSha) throw new Error("base and target are the same commit");
   if (!isAncestor(repo.path, baseSha, def)) {
     throw new Error(`base ${base} is not a commit on the default branch ${def}`);
@@ -292,8 +308,9 @@ export function deleteRun(id: unknown): void {
   deleteRunDocs(run);
 }
 
-/// Send the owner's text to the planner session.
-export function messageRun(id: unknown, text: unknown): void {
+/// Send text to the planner session. `from` names the sender in the message
+/// and the activity line (the owner from the page, a session from MCP).
+export function messageRun(id: unknown, text: unknown, from = "the owner"): void {
   const run = requireRun(id);
   const t = str(text);
   if (!t) throw new Error("text is required");
@@ -302,12 +319,13 @@ export function messageRun(id: unknown, text: unknown): void {
   if (run.status === "failed" || run.status === "cancelled") {
     throw new Error(`run ${run.id} is ${run.status}; start a new run instead`);
   }
-  orchestrateSend(run.session_id, `Message from the owner about Release Testing run ${run.id}:\n\n${t}`);
+  orchestrateSend(run.session_id, `Message from ${from} about Release Testing run ${run.id}:\n\n${t}`);
   // The owner's turn starts afresh: do not count earlier silent turns.
   run.idle_ends = 0;
   run.updated_at = nowIso();
   putRun(run);
-  appendActivity(run.id, `Owner: ${t}`, "info");
+  const who = from === "the owner" ? "Owner" : from.charAt(0).toUpperCase() + from.slice(1);
+  appendActivity(run.id, `${who}: ${t}`, "info");
 }
 
 // ── Watchdog ────────────────────────────────────────────────────────────────
@@ -390,6 +408,15 @@ export function checkRunSession(run: Run): boolean {
   if (!exists && isLive(run)) failRun(run, `the planner session ${run.session_id} no longer exists`);
   return !exists;
 }
+
+/// `GET run` and the MCP read tools: the run detail plus `session_gone`. A
+/// live run whose planner session is gone is failed first.
+export function runDetailChecked(id: unknown): ReturnType<typeof runDetail> & { session_gone: boolean } {
+  const run = requireRun(id);
+  const gone = checkRunSession(run);
+  return { ...runDetail(run.id), session_gone: gone };
+}
+
 /// Ids of the runs still live (returned on a planner's first tool call so it
 /// can clean up worktrees of runs that are gone).
 export function liveRunIds(): string[] {
@@ -397,142 +424,3 @@ export function liveRunIds(): string[] {
     .filter(isLive)
     .map((r) => r.id);
 }
-
-// ── Any-session tools ───────────────────────────────────────────────────────
-
-function callerSession(context: any): string {
-  return str(context?.sessionId) || str(context?.session_id);
-}
-
-export function pageHint(): string {
-  return "Open Release Testing in the Peckboard sidebar to watch the run live.";
-}
-
-export function toolStart(args: any, context: any): unknown {
-  const caller = callerSession(context);
-  if (caller && getSessionRunId(caller)) {
-    throw new Error("a Release Testing planner session cannot start runs");
-  }
-  const a = args && typeof args === "object" ? { ...args } : {};
-  if (!str(a.folder_id)) {
-    const own = str(context?.folderId) || str(context?.folder_id);
-    if (!own) throw new Error("folder_id is required (this session has no folder to default to)");
-    a.folder_id = own;
-  }
-  const run = startRun(a, caller ? `session:${caller}` : "session");
-  if (run.status === "failed") throw new Error(run.error ?? "the run could not be started");
-  return { run: runSummary(run), message: pageHint() };
-}
-
-export function toolList(args: any, _context: any): unknown {
-  const a = args && typeof args === "object" ? args : {};
-  onlyKeys(a, ["status", "limit"]);
-  const status = str(a.status);
-  const limit = Number.isInteger(a.limit) && a.limit > 0 ? Math.min(a.limit, 100) : 20;
-  const runs = listRuns()
-    .filter((r) => !status || r.status === status)
-    .slice(0, limit)
-    .map((r) => {
-      const s = runSummary(r);
-      return {
-        id: s.id,
-        status: s.status,
-        phase: s.phase,
-        repo_path: s.repo_path,
-        base_ref: s.base_ref,
-        target_ref: s.target_ref,
-        target_sha: s.target_sha,
-        session_id: s.session_id,
-        now: s.now,
-        error: s.error,
-        verdict: s.verdict.text,
-        reasons: s.verdict.reasons,
-        counts: s.counts,
-        created_at: s.created_at,
-      };
-    });
-  return { runs };
-}
-
-export function toolGet(args: any, _context: any): unknown {
-  const a = args && typeof args === "object" ? args : {};
-  onlyKeys(a, ["id"]);
-  const d = runDetail(str(a.id));
-  return { ...d, activity: d.activity.slice(0, 20) };
-}
-
-export function toolCancel(args: any, context: any): unknown {
-  const a = args && typeof args === "object" ? args : {};
-  onlyKeys(a, ["id"]);
-  const caller = callerSession(context);
-  const run = cancelRun(a.id, caller ? `session ${caller}` : "a session");
-  return { ok: true, id: run.id, status: run.status };
-}
-
-export const SESSION_TOOLS: Record<string, (args: any, context: any) => unknown> = {
-  release_testing_start: toolStart,
-  release_testing_list: toolList,
-  release_testing_get: toolGet,
-  release_testing_cancel: toolCancel,
-};
-
-export const SESSION_TOOL_SCHEMAS = [
-  {
-    name: "release_testing_start",
-    description:
-      "Start a Release Testing run: a planner session maps every code route the change from base " +
-      "to target touches and tests each one; the Release Testing page shows it live. mode branch " +
-      "compares the default branch (base) with a commit of another branch (target); mode commits " +
-      "compares two commits on the default branch (base an ancestor of target). Refs are branch " +
-      "names or commit shas. Not available to a Release Testing planner session.",
-    input_schema: {
-      type: "object",
-      properties: {
-        folder_id: { type: "string", description: "Peckboard folder id; defaults to this session's folder." },
-        repo_path: {
-          type: "string",
-          description: "Absolute path of the repository inside the folder; defaults to the first one found.",
-        },
-        worktree_path: { type: "string", description: "Absolute worktree path; defaults to the main checkout." },
-        mode: { type: "string", enum: [...MODES] },
-        base: { type: "string", description: "Base commit or branch (on the default branch)." },
-        target: { type: "string", description: "Target commit or branch." },
-        model: { type: "string", description: "Planner model id (provider:model); defaults to the strongest Claude model." },
-      },
-      required: ["mode", "base", "target"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "release_testing_list",
-    description: "List Release Testing runs, newest first, with status, verdict and counts.",
-    input_schema: {
-      type: "object",
-      properties: {
-        status: { type: "string", enum: ["mapping", "testing", "idle", "failed", "cancelled"] },
-        limit: { type: "integer", minimum: 1, maximum: 100 },
-      },
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "release_testing_get",
-    description: "One Release Testing run: the run, its changed symbols, routes with status and proofs, recent activity and the verdict.",
-    input_schema: {
-      type: "object",
-      properties: { id: { type: "string", description: "Run id." } },
-      required: ["id"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "release_testing_cancel",
-    description: "Cancel a Release Testing run: its planner session is stopped and the run marked cancelled.",
-    input_schema: {
-      type: "object",
-      properties: { id: { type: "string", description: "Run id." } },
-      required: ["id"],
-      additionalProperties: false,
-    },
-  },
-];

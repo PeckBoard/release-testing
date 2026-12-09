@@ -308,7 +308,7 @@ describe("GET options", () => {
 
   it("rejects bad folders, repositories, worktrees and refs", () => {
     expect(get("options", "").json.error).toBe("folder_id is required");
-    expect(get("options", "folder_id=nope").json.error).toBe("folder nope not found");
+    expect(get("options", "folder_id=nope").json.error).toBe("folder nope not found; folders: f1 (shop), f2 (empty)");
     expect(get("options", "folder_id=f1&repo=/etc").json.error).toMatch(/not inside the folder/);
     expect(get("options", `folder_id=f1&repo=${encodeURIComponent(ROOT + "/../x")}`).json.error).toMatch(/not an absolute normalized path/);
     expect(get("options", `folder_id=f1&repo=${encodeURIComponent(ROOT + "/web")}`).json.error).toMatch(/not a git repository found/);
@@ -557,8 +557,10 @@ describe("any-session tools", () => {
     const g = ok("release_testing_get", { id: "run1" }, "sess-user");
     expect(g.run.id).toBe("run1");
     expect(g.verdict.ready).toBe(false);
-    expect(refused("release_testing_get", { id: "nope" }, "sess-user")).toBe("run nope not found");
-    expect(ok("release_testing_cancel", { id: "run1" }, "sess-user")).toEqual({ ok: true, id: "run1", status: "cancelled" });
+    expect(refused("release_testing_get", { id: "nope" }, "sess-user")).toBe(
+      "run nope not found; call release_testing_list for run ids",
+    );
+    expect(ok("release_testing_cancel", { id: "run1" }, "sess-user")).toMatchObject({ ok: true, id: "run1", status: "cancelled" });
     expect(terminated).toEqual([PLANNER]);
   });
 
@@ -567,6 +569,83 @@ describe("any-session tools", () => {
     expect(p).toContain("Run id: run1");
     expect(p).toContain(`Base: main~3 = ${BASE_SHA}`);
     expect(p).toContain(`commit ${TARGET_SHA}`);
+  });
+});
+
+describe("release_testing_options and start through MCP", () => {
+  /// A tool call from an ordinary session in folder f1.
+  const mcp = (tool: string, args: unknown, ctx: Record<string, unknown> = { sessionId: "sess-user", folderId: "f1" }) =>
+    JSON.parse(dispatch("mcp.tool.invoke", { tool, arguments: args, context: ctx })).payload;
+
+  it("returns the same repositories, worktrees, branches and commits as GET options, defaulting to the caller's folder", () => {
+    const o = mcp("release_testing_options", {});
+    const page = get("options", "folder_id=f1").json;
+    expect(o.error).toBeUndefined();
+    expect(o.folder).toEqual(page.folder);
+    expect(o.repos).toEqual(page.repos);
+    expect(o.repo).toBe(page.repo);
+    expect(o.worktrees).toEqual(page.worktrees);
+    expect(o.worktree).toBe(page.worktree);
+    expect(o.branches).toEqual(page.branches);
+    expect(o.default_branch).toBe("main");
+    expect(o.commits).toEqual(page.commits);
+    expect(o.base_commits).toEqual(page.base_commits);
+    expect(o.commits_cut).toBe(false);
+    expect(o.models.map((m: any) => m.id)).toEqual([MODEL]); // Fable is never offered
+    expect(o.default_model).toBe(MODEL);
+    expect(o.page_hint).toMatch(/Release Testing in the Peckboard sidebar/);
+  });
+
+  it("narrows by worktree and ref, cuts commit lists at commit_limit and says so", () => {
+    const o = mcp("release_testing_options", { worktree: LINKED, ref: "feature/refunds", commit_limit: 1 });
+    expect(o.worktree).toBe(LINKED);
+    expect(o.ref).toBe("feature/refunds");
+    expect(o.commits.map((c: any) => c.sha)).toEqual([FEAT]);
+    expect(o.commits_cut).toBe(true);
+    expect(o.base_commits).toHaveLength(1);
+    expect(o.base_commits_cut).toBe(true);
+  });
+
+  it("refuses bad input with the valid choices", () => {
+    expect(mcp("release_testing_options", {}, { sessionId: "x" }).error).toMatch(/folder_id is required/);
+    expect(mcp("release_testing_options", { folder_id: "zz" }).error).toMatch(/folder zz not found; folders: f1 \(shop\)/);
+    expect(mcp("release_testing_options", { repo: `${ROOT}/web` }).error).toMatch(/found: \/work\/shop/);
+    expect(mcp("release_testing_options", { commit_limit: 0 }).error).toMatch(/commit_limit must be an integer from 1 to 100/);
+    expect(mcp("release_testing_options", { nope: 1 }).error).toMatch(/unknown argument nope/);
+  });
+
+  it("a run started from picked options is reported by release_testing_status as GET run shows it", () => {
+    const o = mcp("release_testing_options", {});
+    const started = mcp("release_testing_start", {
+      repo_path: o.repo,
+      worktree_path: o.worktree,
+      mode: "commits",
+      base: o.base_commits[1].sha,
+      target: o.base_commits[0].sha,
+      model: o.default_model,
+    });
+    expect(started.error).toBeUndefined();
+    expect(started.run).toMatchObject({ status: "mapping", base_sha: BASE, target_sha: MAIN_TIP, model: MODEL });
+    expect(started.page_hint).toMatch(/sidebar/);
+    const s = mcp("release_testing_status", { id: started.run.id });
+    const g = get("run", `id=${started.run.id}`).json;
+    expect(s).toMatchObject({ id: g.run.id, status: g.run.status, phase: g.run.phase, now: g.run.now });
+    expect(s.verdict.text).toBe(g.verdict.text);
+    expect(s.session_id).toBe("sess-new");
+  });
+
+  it("start errors name the valid repositories, branches and models", () => {
+    const base = { repo_path: ROOT, mode: "commits", base: BASE, target: "main", model: MODEL };
+    expect(mcp("release_testing_start", { ...base, target: "nosuch" }).error).toMatch(
+      /target 'nosuch' is not a commit in \/work\/shop; branches: main, feature\/refunds, or a commit sha/,
+    );
+    const badModel = mcp("release_testing_start", { ...base, model: "claude:nope" }).error;
+    expect(badModel).toBe("model claude:nope is not an available thinking model; available: claude:claude-opus-5-5@acc_1");
+    expect(mcp("release_testing_start", { ...base, repo_path: `${ROOT}/web` }).error).toMatch(
+      /is not a git repository found in folder shop; found: \/work\/shop, \/work\/shop\/svc/,
+    );
+    expect(mcp("release_testing_start", { ...base, mode: "x" }).error).toMatch(/mode must be one of branch, commits/);
+    expect(sessionsCreated).toEqual([]);
   });
 });
 
