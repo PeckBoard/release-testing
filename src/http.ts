@@ -92,8 +92,8 @@ const ROUTES: Record<string, Handler> = {
   [`POST ${API}/issue-card`]: (body) => issueCard(body, "The owner"),
 };
 
-/// The ui_routes declared in the manifest, derived from ROUTES so the two
-/// cannot drift.
+/// The authed routes this plugin serves; `manifest.json` `routes.authed`
+/// must list exactly these (test/scaffold.test.ts checks it).
 export const UI_ROUTES = Object.keys(ROUTES);
 
 /// Authenticated app-UI endpoints under /api/plugin-ui/release-testing/*.

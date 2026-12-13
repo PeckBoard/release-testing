@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { BASE_SHA, TARGET_SHA, callTool, get, ok, refused, seedRun, seedSymbolAndRoute, startTracing } from "./seed";
 import { hostCalls } from "./fakeHost";
-import { manifestObject } from "../src/manifest";
+import manifest from "../manifest.json";
 import { PLANNER_TOOLS } from "../src/tools";
 import { SESSION_TOOLS } from "../src/sessionTools";
 import { appendActivity, DOC_BUDGET_BYTES, utf8Bytes } from "../src/store";
@@ -34,7 +34,7 @@ function httpRoute(key = "POST /orders/:id/refund", extraHop?: any) {
 
 describe("manifest tools", () => {
   it("declares the six planner tools and the any-session tools with object schemas", () => {
-    const tools: any[] = (manifestObject() as any).mcp_tools;
+    const tools: any[] = (manifest as any).mcp_tools;
     expect(tools.map((t) => t.name).sort()).toEqual(
       [...Object.keys(PLANNER_TOOLS), ...Object.keys(SESSION_TOOLS)].sort(),
     );

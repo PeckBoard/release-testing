@@ -1,0 +1,758 @@
+{
+  "id": "release-testing",
+  "name": "Release Testing",
+  "version": "1.0.0",
+  "description": "Release Testing: decide whether a commit may go to production. Pick a repository, a worktree and two commits; a planner session maps every code route the change touches, plans and runs a test for each, and the page shows each route live as untested, planned, proven or issue found, with what each test proved (DB, code, gRPC, HTTP, browser, manual). The verdict reads Ready only when every route is proven and every changed symbol without a route is acknowledged.",
+  "concurrency": 1,
+  "capabilities": [
+    "store",
+    "projects",
+    "models",
+    "exec",
+    "exec-home-read",
+    "sessions-orchestrate",
+    "sessions-read",
+    "cards",
+    "user-authority"
+  ],
+  "hooks": ["mcp.tool.invoke", "http.request.before", "http.request.authed", "session.agent.ended"],
+  "exec": {
+    "programs": ["git", "node"]
+  },
+  "mcp_tools": [
+    {
+      "name": "release_testing_phase",
+      "description": "Tell the Release Testing page which phase the run is in: diff (reading the diff), trace (tracing changed symbols to entry points) or test (planning and running tests). Moving to test means mapping is finished and is refused while any symbol is still queued or tracing. Calling it again with the phase you are already in and a note only updates the page's live line (e.g. that you wait for the owner to approve a command). Pass abort_reason ONLY when the run cannot continue at all; it fails the run. Only works from the run's own planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": ["diff", "trace", "test"],
+            "description": "The phase you are in now."
+          },
+          "note": {
+            "type": "string",
+            "description": "One short line on what is happening (max 300 characters)."
+          },
+          "abort_reason": {
+            "type": "string",
+            "description": "Fails the whole run with this reason, e.g. the target commit cannot be checked out."
+          }
+        },
+        "required": ["phase"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_set_symbols",
+      "description": "Report the symbols (functions, methods, types, constants, config keys, migrations) the diff between base_sha and target_sha changes, including symbols the change REMOVED (side base). Each is recorded as queued and gets an id (S1, S2, …) that you pass to release_testing_trace. Calling again adds new symbols; a name + file already reported is skipped. At most 400 symbols per run. The shas must equal the run's. Only works from the run's own planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "base_sha": {
+            "type": "string",
+            "description": "The run's full base commit sha."
+          },
+          "target_sha": {
+            "type": "string",
+            "description": "The run's full target commit sha."
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Symbol name, e.g. OrderService::refund."
+                },
+                "file": {
+                  "type": "string",
+                  "description": "Repository-relative file path."
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "1-based line number."
+                },
+                "side": {
+                  "type": "string",
+                  "enum": ["base", "target", "both"],
+                  "description": "target: added; base: removed by the change; both: modified."
+                }
+              },
+              "required": ["name", "file", "side"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["base_sha", "target_sha", "symbols"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_trace",
+      "description": "Report tracing of one changed symbol. Call with state tracing before you start it (state done is refused for a symbol still queued), then with state done and every route (entry point → … → the symbol) that reaches it. Routes are deduplicated on key: reporting a key that already exists links the existing route (same id) and adds any new hops. Returns the route ids (R1, R2, …) for release_testing_plan_test. state done with an empty routes array means no route reaches the symbol; the user must then accept it before the run can be Ready. Only works from the run's own planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "symbol_id": {
+            "type": "string",
+            "description": "Symbol id from release_testing_set_symbols, e.g. S3."
+          },
+          "state": {
+            "type": "string",
+            "enum": ["tracing", "done"]
+          },
+          "routes": {
+            "type": "array",
+            "description": "With state done: every route that reaches the symbol. At most 300 routes per run.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "Stable unique id of the entry point, e.g. 'POST /api/orders/:id/refund' or 'grpc PaymentService.Refund'. The same entry point must always get the same key."
+                },
+                "entry_kind": {
+                  "type": "string",
+                  "enum": ["http", "grpc", "browser", "job", "webhook", "cli", "migration", "event", "other"]
+                },
+                "title": {
+                  "type": "string",
+                  "description": "Short human title of the route."
+                },
+                "hops": {
+                  "type": "array",
+                  "description": "The call path from the entry point to the changed code, in order (1 to 30 hops).",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "Function, handler, table or component name."
+                      },
+                      "file": {
+                        "type": "string",
+                        "description": "Repository-relative file path ('' if none)."
+                      },
+                      "line": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "1-based line number."
+                      },
+                      "changed": {
+                        "type": "boolean",
+                        "description": "True when this hop is changed by the diff."
+                      }
+                    },
+                    "required": ["name"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["key", "entry_kind", "title", "hops"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["symbol_id", "state"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_plan_test",
+      "description": "Plan one test for a route and get its test id (e.g. R3.T1). proofs says what the test will prove: db (database state checked), code (code path executed), grpc, http, browser (real browser run), manual (checked by hand). At most 20 tests per route. Only works from the run's own planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "description": "Route id from release_testing_trace, e.g. R3."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["unit", "integration", "e2e", "browser", "api", "manual"]
+          },
+          "name": {
+            "type": "string",
+            "description": "Test name or a one-line description."
+          },
+          "proofs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["db", "code", "grpc", "http", "browser", "manual"]
+            },
+            "minItems": 1
+          },
+          "command": {
+            "type": "string",
+            "description": "The command that runs it, if any."
+          }
+        },
+        "required": ["route_id", "kind", "name", "proofs"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_test_result",
+      "description": "Report a planned test's state: running when you start it, then passed or failed. passed and failed need commit = the run's target_sha (the commit the test ran at). passed needs evidence: the command and an output excerpt, a browser run id, or the request and response — never report passed for a test you did not run in this session. failed needs issue.summary. Reporting running again starts a retest. Only works from the run's own planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test id from release_testing_plan_test, e.g. R3.T1."
+          },
+          "state": {
+            "type": "string",
+            "enum": ["running", "passed", "failed"]
+          },
+          "commit": {
+            "type": "string",
+            "description": "Full sha the test ran against; must be the run's target_sha."
+          },
+          "evidence": {
+            "type": "string",
+            "description": "Proof the test ran and what it showed (max 4000 characters; excerpt long output)."
+          },
+          "issue": {
+            "type": "object",
+            "description": "With failed: what is wrong.",
+            "properties": {
+              "summary": {
+                "type": "string",
+                "description": "One line (max 300 characters)."
+              },
+              "detail": {
+                "type": "string",
+                "description": "Details (max 4000 characters)."
+              },
+              "file": {
+                "type": "string",
+                "description": "File where the fault is, if known."
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "1-based line number."
+              }
+            },
+            "required": ["summary"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["test_id", "state"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_finish",
+      "description": "Call when no more routes can be advanced. The summary says which routes are left untested or failing and why. The run becomes idle; the verdict is derived by the plugin and finishing does not change it. Only works from the run's own planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "What was proven and what is left and why (max 4000 characters)."
+          }
+        },
+        "required": ["summary"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_options",
+      "description": "Valid inputs for release_testing_start: the git repositories in a Peckboard folder (default: this session's folder), the chosen repository's worktrees, local branches with the default branch marked, the newest commits of `ref` (commits) and of the default branch (base_commits), the planner models and the default model. Call it again with repo / worktree / ref to narrow. Same data as the page's New Run form.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Peckboard folder id; defaults to this session's folder."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Absolute repository path from `repos`; defaults to the first."
+          },
+          "worktree": {
+            "type": "string",
+            "description": "Absolute worktree path from `worktrees`; defaults to the main checkout."
+          },
+          "ref": {
+            "type": "string",
+            "description": "Branch whose commits to list; defaults to the worktree's branch."
+          },
+          "commit_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Commits per list (default 30)."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_start",
+      "description": "Start a Release Testing run: a planner session maps every code route the change from base to target touches and tests each one; the Release Testing page shows it live. mode branch compares the default branch (base) with a commit of another branch (target); mode commits compares two commits on the default branch (base an ancestor of target). Refs are branch names or commit shas. Call release_testing_options first to pick valid values; an invalid value is refused with the valid choices. Not available to a Release Testing planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Peckboard folder id; defaults to this session's folder."
+          },
+          "repo_path": {
+            "type": "string",
+            "description": "Absolute path of the repository inside the folder; defaults to the first one found."
+          },
+          "worktree_path": {
+            "type": "string",
+            "description": "Absolute worktree path; defaults to the main checkout."
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["branch", "commits"]
+          },
+          "base": {
+            "type": "string",
+            "description": "Base commit or branch (on the default branch)."
+          },
+          "target": {
+            "type": "string",
+            "description": "Target commit or branch."
+          },
+          "model": {
+            "type": "string",
+            "description": "Planner model id (provider:model) from release_testing_options models; defaults to the strongest Claude model."
+          }
+        },
+        "required": ["mode", "base", "target"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_list",
+      "description": "List Release Testing runs, newest first, with status, verdict and counts.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["mapping", "testing", "idle", "failed", "cancelled"]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Default 20."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_status",
+      "description": "Compact status of one run, small enough to poll: run status (mapping, testing, idle, failed, cancelled), phase, the live line (`now`), the verdict text and what blocks Ready, counts, symbols traced / total, route ids grouped by status (untested, planned, running, proven, issue), planner session id, error and updated_at.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_routes",
+      "description": "Every route of a run (at most 300 per call; page with offset): id, title, entry kind, status as the page shows it, proof states (only the kinds a test lists: db, code, grpc, http, browser, manual → worst test state), hop and changed-hop counts, test count and the issue summary. Filter by status or entry_kind. Use release_testing_route for one route in full.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["untested", "planned", "running", "proven", "issue"]
+          },
+          "entry_kind": {
+            "type": "string",
+            "enum": ["http", "grpc", "browser", "job", "webhook", "cli", "migration", "event", "other"]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_route",
+      "description": "One route in full: its code path (hops from entry point to data, changed ones marked), every test with kind, state, proofs, command, evidence, commit and finished_at, the issue and the card made from it, and which planner action applies (ask: no test yet → release_testing_request_test; retest: a test passed or failed → release_testing_retest; null: tests only planned or running).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Route id, e.g. R1 (from release_testing_routes)."
+          }
+        },
+        "required": ["id", "route_id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_paths",
+      "description": "The code paths, as on the page's Paths tab: per route the ordered hops {name, file, line, changed} from entry point to data. One route with route_id, else 50 routes per call by default; page with offset.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Route id, e.g. R1 (from release_testing_routes)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_results",
+      "description": "Every test across a run: route id and title, test id, name, kind, state, proofs, command, evidence, commit and finished_at, plus the issues found. Evidence and issue detail are cut to evidence_limit characters (default 2000; evidence_cut says so). 50 tests per call by default; page with offset. Filter by test state or route_id.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "state": {
+            "type": "string",
+            "enum": ["planned", "running", "passed", "failed"]
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Route id, e.g. R1 (from release_testing_routes)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "evidence_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4000
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_symbols",
+      "description": "The changed symbols of a run: id, name, file, line, side (base, target, both), state (queued, tracing, done), the routes that reach it, and acceptance. state no_route lists traced symbols with no route; needs_acceptance marks those that block Ready until accepted (release_testing_accept_symbol).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "state": {
+            "type": "string",
+            "enum": ["queued", "tracing", "done", "no_route"]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 400
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_activity",
+      "description": "Recent activity lines of a run, newest first (default 30, at most 200).",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_get",
+      "description": "One Release Testing run in full: the run, its changed symbols, routes with status and proofs, the 20 newest activity lines and the verdict. Large for big runs; prefer release_testing_status and the list tools.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_cancel",
+      "description": "Cancel a Release Testing run: its planner session is stopped and the run marked cancelled. Not available to a Release Testing planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_delete",
+      "description": "Delete a run that is not live (idle, failed or cancelled): its documents are removed; the planner session's transcript stays. A live run is refused: cancel it first. Not available to a Release Testing planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_message",
+      "description": "Send text to a run's planner session (at most 4000 characters). Refused for a failed or cancelled run. Not available to a Release Testing planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "text": {
+            "type": "string",
+            "description": "The message for the planner."
+          }
+        },
+        "required": ["id", "text"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_request_test",
+      "description": "Ask the planner to plan, run and report a test for a route that has no test yet (the page's \"Ask planner for a test\"). Refused when the route already has tests or the planner can take no more requests. Not available to a Release Testing planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Route id, e.g. R1 (from release_testing_routes)."
+          }
+        },
+        "required": ["id", "route_id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_retest",
+      "description": "Ask the planner to run a route's passed or failed tests again and report fresh results (the page's \"Retest\"). Refused while the route's tests are only planned or running, for a route with no test, or when the planner can take no more requests. Not available to a Release Testing planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Route id, e.g. R1 (from release_testing_routes)."
+          }
+        },
+        "required": ["id", "route_id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_accept_symbol",
+      "description": "Accept a traced changed symbol that reaches no route, with a reason (the page's Accept). It is the only way such a symbol stops blocking Ready. Refused for a symbol still queued or tracing, one with routes, or one already accepted. Not available to a Release Testing planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "symbol_id": {
+            "type": "string",
+            "description": "Symbol id, e.g. S2 (release_testing_symbols state no_route)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why this change needs no route (at most 300 characters)."
+          }
+        },
+        "required": ["id", "symbol_id", "reason"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_issue_card",
+      "description": "Create a backlog card from a route's issue (the page's Create card): title the issue summary, description the run, the issue, the route, its code path and the failing tests with evidence. Refused when the route has no issue or this issue already has a card. Pick project_id from release_testing_projects. Not available to a Release Testing planner session.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Run id (from release_testing_list or release_testing_start)."
+          },
+          "route_id": {
+            "type": "string",
+            "description": "Route id, e.g. R1 (from release_testing_routes)."
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project id from release_testing_projects."
+          }
+        },
+        "required": ["id", "route_id", "project_id"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "release_testing_projects",
+      "description": "Peckboard projects (id, name, folder_id, status) sorted by name: pick project_id for release_testing_issue_card.",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "routes": {
+    "public": [
+      {
+        "method": "GET",
+        "path": "/plugin-api/v1/release-testing"
+      }
+    ],
+    "authed": [
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/release-testing/state"
+      },
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/release-testing/run"
+      },
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/release-testing/projects"
+      },
+      {
+        "method": "GET",
+        "path": "/api/plugin-ui/release-testing/options"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/release-testing/start"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/release-testing/cancel"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/release-testing/delete"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/release-testing/message"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/release-testing/ack-symbol"
+      },
+      {
+        "method": "POST",
+        "path": "/api/plugin-ui/release-testing/issue-card"
+      }
+    ]
+  },
+  "ui": {
+    "items": [
+      {
+        "kind": "sidebar",
+        "id": "release-testing",
+        "label": "Release Testing",
+        "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12 2 2 4-4\"/></svg>",
+        "path": "/plugin-api/v1/release-testing"
+      }
+    ]
+  }
+}

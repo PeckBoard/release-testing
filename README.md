@@ -22,12 +22,12 @@ session:
 The page shows every step live. Each route moves from red to orange to green or
 blue:
 
-| Color | Status | Meaning |
-| --- | --- | --- |
-| Red | No test | No test planned yet |
-| Orange | Test planned / running | A test is planned or running (spinner) |
-| Green | Proven | At least one test, and all passed with evidence |
-| Blue | Issue found | A test failed; the route carries the issue |
+| Color  | Status                 | Meaning                                         |
+| ------ | ---------------------- | ----------------------------------------------- |
+| Red    | No test                | No test planned yet                             |
+| Orange | Test planned / running | A test is planned or running (spinner)          |
+| Green  | Proven                 | At least one test, and all passed with evidence |
+| Blue   | Issue found            | A test failed; the route carries the issue      |
 
 Icons on each route show what its tests proved: DB, code, gRPC, HTTP, browser,
 manual. The plugin derives every status from the planner's reports; the
@@ -38,36 +38,41 @@ reads **Not ready** with the reasons.
 
 ## Build
 
+A Peckboard component (component SDK `plugin-sdk-v1.0.0-rc.2`, QuickJS
+backend); needs Peckboard 0.2 or later.
+
 ```bash
-npm install
-./build.sh    # esbuild + extism-js → dist/plugin.wasm
+npm ci        # also bundles the page (prepare)
 npm test      # bundle + vitest
+npm run build # bundle + peck-plugin-build → dist/release-testing.wasm
 ```
 
-Needs Node 20+ and `extism-js` on `PATH`. `esbuild.js` bundles `page/main.js`
-into `src/generated/pageBundle.ts` (not committed) and then the plugin into
-`dist/index.js`.
+Needs Node 20+ and the SDK's `peck-plugin` tool (set `PECK_PLUGIN` to a local
+build). `scripts/bundle-page.mjs` bundles `page/main.js` into
+`src/generated/pageBundle.ts` (not committed), which `src/page.ts` inlines
+into the served HTML.
 
 ## Layout
 
-| File | Role |
-| --- | --- |
-| `src/manifest.ts` | Identity, hooks, permissions, sidebar entry, routes, tool schemas |
-| `src/http.ts` | Page shell and the authed `/api/plugin-ui/release-testing/*` routes |
-| `src/state.ts` | `GET state` and `GET run` |
-| `src/git.ts` | `GET options`: repositories, worktrees, branches, commits (read-only git) |
-| `src/runs.ts` | Start, cancel, delete, message, watchdog, any-session tools |
-| `src/tools.ts` | The six planner tools and their validation |
-| `src/actions.ts` | Accept a symbol, create a card from an issue, project list |
-| `src/runs.ts` | Start, cancel, delete, message, watchdog, missing-session checks |
-| `src/sessionTools.ts` | The any-session MCP tools (create, read, manage) and their schemas |
-| `src/store.ts` | Document layout, size checks, write and delete order |
-| `src/prompt.ts` | Planner prompt, fixed contract, kickoff and nudge messages |
-| `src/types.ts` | Data model, enums and size limits |
-| `src/host.ts` | Host-function FFI (keep in sync with `src/index.d.ts`) |
-| `page/` | The page: runs list, New Run form, live run view (bundled into the wasm) |
-| `docs/PLAN.md` | Build plan and contracts (source of truth) |
-| `design/` | Approved designs; open the HTML files in a browser |
+| File                  | Role                                                                                                            |
+| --------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `manifest.json`       | Identity, capabilities, hooks, sidebar entry, routes, tool schemas (static; tests check it against the sources) |
+| `src/index.ts`        | Component entry: `handle(hook, payload)`                                                                        |
+| `src/http.ts`         | Page shell and the authed `/api/plugin-ui/release-testing/*` routes                                             |
+| `src/state.ts`        | `GET state` and `GET run`                                                                                       |
+| `src/git.ts`          | `GET options`: repositories, worktrees, branches, commits (read-only git)                                       |
+| `src/runs.ts`         | Start, cancel, delete, message, watchdog, any-session tools                                                     |
+| `src/tools.ts`        | The six planner tools and their validation                                                                      |
+| `src/actions.ts`      | Accept a symbol, create a card from an issue, project list                                                      |
+| `src/runs.ts`         | Start, cancel, delete, message, watchdog, missing-session checks                                                |
+| `src/sessionTools.ts` | The any-session MCP tools (create, read, manage) and their schemas                                              |
+| `src/store.ts`        | Document layout, size checks, write and delete order                                                            |
+| `src/prompt.ts`       | Planner prompt, fixed contract, kickoff and nudge messages                                                      |
+| `src/types.ts`        | Data model, enums and size limits                                                                               |
+| `src/host.ts`         | Host calls through the SDK's `hostCall`                                                                         |
+| `page/`               | The page: runs list, New Run form, live run view (bundled into the wasm)                                        |
+| `docs/PLAN.md`        | Build plan and contracts (source of truth)                                                                      |
+| `design/`             | Approved designs; open the HTML files in a browser                                                              |
 
 ## Routes
 
@@ -196,50 +201,37 @@ planner session (Approve once / Approve always / Deny). The planner reports the
 wait through `release_testing_phase`, so the page's live line says which command
 waits; open the planner session to answer.
 
-## Permissions
+## Capabilities
 
-`provide_mcp_tools`, `data_store`, `models_read`, `process_exec`,
-`session_orchestrate`, `user_authority`, `contribute_sidebar`.
+| Capability             | Why                                                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `store`                | Runs, symbols, routes, activity, session index, issue cards                                                                                                      |
+| `projects`             | Folder list (New Run form) and project list (issue-card picker)                                                                                                  |
+| `models`               | Model dropdown on the New Run form                                                                                                                               |
+| `exec` (`git`, `node`) | Read-only `git -C <repository>` for the form and the start checks; `node -e` walks the folder for nested repositories (falls back to `git rev-parse` without it) |
+| `exec-home-read`       | The page is global: the repository is not the caller's folder, so the sandboxed `git` may read it only through the home-directory read grant                     |
+| `sessions-orchestrate` | Create the planner session in the chosen folder, send the kickoff, nudges and messages, cancel, check it still exists                                            |
+| `sessions-read`        | The `session.agent.ended` hook (the planner watchdog)                                                                                                            |
+| `cards`                | A card from a route's issue                                                                                                                                      |
+| `user-authority`       | The authed page routes                                                                                                                                           |
 
-`process_exec` runs read-only `git -C <repository>` for the New Run form.
-`session_orchestrate` creates the planner session in the chosen folder and
-sends the kickoff, nudges and cancel from the global page, where no caller
-session exists. `peckboard_create_card` and `peckboard_list_projects` need no
-permission.
+Programs run in Peckboard's plugin sandbox: cleared environment, no network,
+writes only to a private temp directory.
 
 ## Try It on a Scratch Peckboard
 
-From the Peckboard checkout root, with a built `target/verify/peckboard` (or
-`RT_BIN=<binary>`):
+## Smoke Test
 
-```bash
-node peck-plugins/release-testing/scripts/scratch-peckboard.mjs
-```
-
-The script copies `dist/plugin.wasm` to `<data_dir>/plugins/release-testing.wasm`
-before boot, starts the server on a random port with a fresh data dir and HOME
-and `PECKBOARD_NO_RESUME=1`, logs in, completes setup, approves the plugin and
-registers a sample git repository as a folder. Connection details land in
-`tmp-rt-scratch/info.json` (set `RT_SCRATCH_DIR` for another control
-directory). Create `tmp-rt-scratch/stop` to stop that server and delete its
-data; then remove `tmp-rt-scratch/`. A scratch instance has no Claude account,
-so use it with mock models.
-
-With the scratch server up, `node peck-plugins/release-testing/scripts/mcp-smoke.mjs
-tmp-rt-scratch/info.json` checks every any-session tool through core's `/mcp`:
-it opens a `mock:block` session, starts a run from `release_testing_options`,
-drives the planner tools with the planner session's own MCP token and compares
-every read tool with `GET run`. `--status-only` only checks that the tools are
-listed and answer (for an install from the registry).
+The end-to-end check is the Peckboard plugin smoke scenario
+`scripts/plugin-smoke/release-testing.json` in the Peckboard repository (a
+scratch server, a real git repository, a `mock:mcp` planner, the watchdog,
+an issue card and denied calls). `scripts/scratch-peckboard.mjs` and
+`scripts/mcp-smoke.mjs` were written for the 0.x (Extism) plugin and the old
+approval flow; they are kept for reference.
 
 ## Release
 
-Bump `version` in `package.json`, commit, and push a matching tag (`v0.2.0`).
-To check a published release the way a user gets it, start the scratch server
-with `RT_FROM_REGISTRY=1` (it installs from the public registry instead of
-copying `dist/plugin.wasm`; the binary must meet the entry's `min_peckboard`,
-set `RT_BIN`) and run `RT_EXPECT_VERSION=<version> node
-peck-plugins/release-testing/scripts/mcp-smoke.mjs <info.json> --status-only`.
-`.github/workflows/release.yml` tests, builds and attaches
-`release-testing.wasm` to the GitHub release and prints its sha256 for the
-registry entry in `PeckBoard/plugins`.
+Bump `version` in `manifest.json` and `package.json`, commit, and push a
+matching tag (`v1.0.0`). `.github/workflows/release.yml` calls the SDK's
+reusable `build-plugin.yml`, which tests, builds and attaches
+`release-testing.wasm` to the GitHub release.

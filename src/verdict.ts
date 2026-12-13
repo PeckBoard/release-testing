@@ -1,5 +1,5 @@
 // Shared response helpers: verdict envelopes and small HTTP wrappers. Pure,
-// safe to import under vitest without an Extism runtime. Same shapes as the
+// safe to import under vitest without a plugin host. Same shapes as the
 // other first-party plugins (see pr-review/src/verdict.ts).
 
 /// A `Verdict::Skip`: this plugin has no opinion, pass through unchanged.

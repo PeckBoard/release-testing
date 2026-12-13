@@ -1,13 +1,16 @@
 {
   "compilerOptions": {
-    "target": "ES2020",
-    "module": "ES2020",
+    "lib": ["es2022"],
+    "types": [],
+    "target": "es2022",
+    "module": "es2022",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["@extism/js-pdk"]
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]
 }

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+.peck-build/
 src/generated/
 release/
 .worktrees/
+*.tsbuildinfo

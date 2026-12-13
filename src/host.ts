@@ -1,29 +1,12 @@
-// FFI layer: the Peckboard core host functions this plugin calls, and the
-// host_call marshaling helper. Host calls are kept LAZY (inside functions) so
-// the pure modules load under vitest without an Extism runtime.
-//
-// KEEP IN SYNC with src/index.d.ts: an undeclared host call traps at runtime
-// with "not a function" (test/ffi.test.ts guards it).
+// The Peckboard host functions this plugin calls, through the component SDK.
+// `hostCall` throws `HostError` on a denial (`denied: …`), a failed operation
+// or an `{"error": …}` reply. Calls stay inside functions so the pure modules
+// that import these helpers load under vitest (tests install fakes with
+// `setHostFunctionsForTesting`, see test/fakeHost.ts).
 
-type HostFn = (offset: bigint) => bigint;
+import { hostCall } from "peckboard-plugin-sdk";
 
-/// Call a host function and parse its JSON response, surfacing an
-/// `{"error": ...}` envelope (or a trap) as a thrown Error.
-export function hostCall(name: string, input: unknown): any {
-  const f = (Host.getFunctions() as Record<string, HostFn>)[name];
-  if (typeof f !== "function") {
-    throw new Error(`host function ${name} is not available`);
-  }
-  const mem = Memory.fromString(JSON.stringify(input));
-  const out = f(mem.offset);
-  const parsed = JSON.parse(Memory.find(out).readString());
-  if (parsed && parsed.error !== undefined && parsed.error !== null) {
-    throw new Error(String(parsed.error));
-  }
-  return parsed;
-}
-
-// ── Plugin document store (data_store permission) ────────────────────────────
+// ── Plugin document store (capability `store`) ──────────────────────────────
 // One document is capped at 256 KiB by core (PLUGIN_DOC_MAX_BYTES).
 
 export function storePut(collection: string, key: string, data: unknown): void {
@@ -44,7 +27,7 @@ export function storeDelete(collection: string, key: string): void {
   hostCall("peckboard_store_delete", { collection, key });
 }
 
-// ── Folders (ungated) ───────────────────────────────────────────────────────
+// ── Folders (capability `projects`) ─────────────────────────────────────────
 
 export interface Folder {
   id: string;
@@ -57,7 +40,7 @@ export function listFolders(): Folder[] {
   return Array.isArray(result?.folders) ? result.folders : [];
 }
 
-// ── Models (models_read permission) ─────────────────────────────────────────
+// ── Models (capability `models`) ────────────────────────────────────────────
 
 export interface ModelChoice {
   id: string;
@@ -72,12 +55,12 @@ export function listModels(): ModelChoice[] {
   const result = hostCall("peckboard_list_models", {});
   return Array.isArray(result?.models) ? result.models : [];
 }
-
-// ── Commands (process_exec permission) ──────────────────────────────────────
-// Allowlisted bare executable (git among them), argv only, no shell. From a
-// page request on this global sidebar page there is no folder scope, so the
-// cwd is core's scratch `<data_dir>/plugin-exec`; git must be pointed at the
-// repository with `-C <absolute path>`. Refused outside a tool call or an
+// ── Commands (capability `exec`, programs `git` and `node`) ─────────────────
+// Argv only, no shell. From a page request on this global sidebar page there
+// is no folder scope, so the program runs in its private temp directory and
+// git is pointed at the repository with `-C <absolute path>`; reading a
+// folder outside the caller's folder needs `exec-home-read` (the folder lies
+// under the home directory) — see the port notes.
 // authenticated page request (e.g. inside `session.agent.ended`).
 
 export interface ExecResult {
@@ -95,7 +78,7 @@ export function exec(command: string, args: string[], timeoutSecs?: number): Exe
   return hostCall("peckboard_exec", input) as ExecResult;
 }
 
-// ── Planner sessions (session_orchestrate permission) ───────────────────────
+// ── Planner sessions (capability `sessions-orchestrate`) ────────────────────
 // Context-free on purpose: they work from a page request, a tool call and
 // inside `session.agent.ended` (the watchdog's nudge), and take the target
 // folder explicitly, so a run may live in any folder.
@@ -130,8 +113,7 @@ export function sessionExists(sessionId: string): boolean {
   const result = hostCall("peckboard_orchestrate_session_state", { session_id: sessionId });
   return result?.exists === true;
 }
-
-// ── Projects and cards (ungated in core: no manifest permission exists or is
+// ── Projects (capability `projects`) and cards (capability `cards`) ─────────
 // needed; an unknown permission would stop the plugin from loading) ───────────
 
 export interface ProjectInfo {

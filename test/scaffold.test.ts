@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { docStore, hostCalls, setHandlers } from "./fakeHost";
 import { dispatch } from "../src/lib";
-import { manifestObject, PERMISSIONS } from "../src/manifest";
 import { API, PAGE_PATH, UI_ROUTES } from "../src/http";
+import { PLANNER_TOOL_SCHEMAS } from "../src/tools";
+import { SESSION_TOOL_SCHEMAS } from "../src/sessionTools";
+import manifest from "../manifest.json";
 import { version } from "../package.json";
 
 function body(out: string): { status: number; json: any; text: string } {
@@ -18,40 +20,52 @@ function body(out: string): { status: number; json: any; text: string } {
   return { status: v.payload.status, json, text };
 }
 
-describe("manifest", () => {
-  const m: any = manifestObject();
+describe("manifest.json", () => {
+  const m: any = manifest;
 
-  it("carries the identity core requires", () => {
+  it("carries the identity and the version of package.json", () => {
     expect(m.id).toBe("release-testing");
     expect(m.name).toBe("Release Testing");
     expect(m.version).toBe(version);
-    expect(m.version).toBe("0.2.0");
+    expect(m.version).toBe("1.0.0");
     expect(m.description.length).toBeGreaterThan(20);
-    expect(m.repository).toBe("https://github.com/PeckBoard/release-testing");
+    expect(m.concurrency).toBe(1);
   });
 
-  it("contributes the sidebar entry and serves its page", () => {
-    expect(m.sidebar_items).toEqual([
-      expect.objectContaining({ id: "release-testing", label: "Release Testing", path: PAGE_PATH }),
+  it("contributes the global sidebar entry and serves its page", () => {
+    expect(m.ui.items).toEqual([
+      expect.objectContaining({ kind: "sidebar", id: "release-testing", label: "Release Testing", path: PAGE_PATH }),
     ]);
-    expect(m.http_routes).toEqual([`GET ${PAGE_PATH}`]);
-    expect(m.ui_routes).toEqual(UI_ROUTES);
-    expect(m.ui_routes).toContain(`GET ${API}/state`);
+    expect(m.ui.items[0].icon.startsWith("<svg")).toBe(true);
+    expect(m.routes.public).toEqual([{ method: "GET", path: PAGE_PATH }]);
   });
 
-  it("requests only the permissions the plan needs", () => {
-    expect(m.permissions).toEqual(PERMISSIONS);
-    expect([...m.permissions].sort()).toEqual(
+  it("declares exactly the authed routes the plugin serves", () => {
+    expect(m.routes.authed.map((r: any) => `${r.method} ${r.path}`)).toEqual(UI_ROUTES);
+    expect(UI_ROUTES).toContain(`GET ${API}/state`);
+    for (const r of m.routes.authed) expect(r.path.startsWith(`/api/plugin-ui/${m.id}/`)).toBe(true);
+  });
+
+  it("declares exactly the tool schemas of the sources", () => {
+    expect(m.mcp_tools).toEqual(JSON.parse(JSON.stringify([...PLANNER_TOOL_SCHEMAS, ...SESSION_TOOL_SCHEMAS])));
+  });
+
+  it("requests only the capabilities the code needs", () => {
+    expect([...m.capabilities].sort()).toEqual(
       [
-        "contribute_sidebar",
-        "data_store",
-        "models_read",
-        "process_exec",
-        "provide_mcp_tools",
-        "session_orchestrate",
-        "user_authority",
+        "cards",
+        "exec",
+        "exec-home-read",
+        "models",
+        "projects",
+        "sessions-orchestrate",
+        "sessions-read",
+        "store",
+        "user-authority",
       ].sort(),
     );
+    expect(m.exec).toEqual({ programs: ["git", "node"] });
+    expect(m.hooks).toEqual(["mcp.tool.invoke", "http.request.before", "http.request.authed", "session.agent.ended"]);
   });
 });
 
