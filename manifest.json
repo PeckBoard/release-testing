@@ -1,24 +1,32 @@
 {
   "id": "release-testing",
   "name": "Release Testing",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Release Testing: decide whether a commit may go to production. Pick a repository, a worktree and two commits; a planner session maps every code route the change touches, plans and runs a test for each, and the page shows each route live as untested, planned, proven or issue found, with what each test proved (DB, code, gRPC, HTTP, browser, manual). The verdict reads Ready only when every route is proven and every changed symbol without a route is acknowledged.",
   "concurrency": 1,
+  "deadline_secs": 120,
   "capabilities": [
     "store",
     "projects",
     "models",
     "exec",
-    "exec-home-read",
+    "paths",
     "sessions-orchestrate",
     "sessions-read",
     "cards",
     "user-authority"
   ],
+  "hooks_only": ["sessions-read"],
   "hooks": ["mcp.tool.invoke", "http.request.before", "http.request.authed", "session.agent.ended"],
   "exec": {
-    "programs": ["git", "node"]
+    "programs": ["git", "find"]
   },
+  "paths": [
+    {
+      "prefix": "~",
+      "mode": "read"
+    }
+  ],
   "mcp_tools": [
     {
       "name": "release_testing_phase",

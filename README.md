@@ -210,13 +210,17 @@ waits; open the planner session to answer.
 | `models`               | Model dropdown on the New Run form                                                                                                                               |
 | `exec` (`git`, `node`) | Read-only `git -C <repository>` for the form and the start checks; `node -e` walks the folder for nested repositories (falls back to `git rev-parse` without it) |
 | `exec-home-read`       | The page is global: the repository is not the caller's folder, so the sandboxed `git` may read it only through the home-directory read grant                     |
+| `exec` (`git`, `find`) | Read-only `git -C <repository>` for the form and the start checks; `find` walks the folder (3 levels, no hidden, `node_modules`, `target`) for nested repositories (falls back to `git rev-parse` without it) |
+| `paths` (read `~`)     | The page is global: the repository is not the caller's folder, so every program runs with `cwd` = the repository or folder, which core accepts only inside this read path. The operator may narrow it to where the repositories live (e.g. `~/code`); a folder outside it (or outside the home directory) is refused with a reason |
 | `sessions-orchestrate` | Create the planner session in the chosen folder, send the kickoff, nudges and messages, cancel, check it still exists                                            |
-| `sessions-read`        | The `session.agent.ended` hook (the planner watchdog)                                                                                                            |
-| `cards`                | A card from a route's issue                                                                                                                                      |
+| `sessions-read`        | Only the `session.agent.ended` hook's payload (the planner watchdog): `hooks_only`, so the plugin imports none of its functions                                  |
+| `cards`                | A card from a route's issue (`create_card` only)                                                                                                                 |
 | `user-authority`       | The authed page routes                                                                                                                                           |
 
-Programs run in Peckboard's plugin sandbox: cleared environment, no network,
-writes only to a private temp directory.
+Programs run in Peckboard's plugin sandbox: cleared environment, `HOME` a
+private temp directory, no network, writes only to a private temp directory.
+The plugin's own code reads no files (it imports no path function). Calls may
+run up to 120 s (`deadline_secs`): `git` has 60 s, the walk 30 s.
 
 ## Try It on a Scratch Peckboard
 

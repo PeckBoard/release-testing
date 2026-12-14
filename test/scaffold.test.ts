@@ -27,7 +27,7 @@ describe("manifest.json", () => {
     expect(m.id).toBe("release-testing");
     expect(m.name).toBe("Release Testing");
     expect(m.version).toBe(version);
-    expect(m.version).toBe("1.0.0");
+    expect(m.version).toBe("1.0.1");
     expect(m.description.length).toBeGreaterThan(20);
     expect(m.concurrency).toBe(1);
   });
@@ -55,7 +55,7 @@ describe("manifest.json", () => {
       [
         "cards",
         "exec",
-        "exec-home-read",
+        "paths",
         "models",
         "projects",
         "sessions-orchestrate",
@@ -64,8 +64,16 @@ describe("manifest.json", () => {
         "user-authority",
       ].sort(),
     );
-    expect(m.exec).toEqual({ programs: ["git", "node"] });
+    // No whole-home read and no interpreter: git and find, run with `cwd`
+    // inside the one read path (the home directory; see the port notes).
+    expect(m.capabilities).not.toContain("exec-home-read");
+    expect(m.exec).toEqual({ programs: ["git", "find"] });
+    expect(m.paths).toEqual([{ prefix: "~", mode: "read" }]);
+    // sessions-read only carries the watchdog hook's payload.
+    expect(m.hooks_only).toEqual(["sessions-read"]);
     expect(m.hooks).toEqual(["mcp.tool.invoke", "http.request.before", "http.request.authed", "session.agent.ended"]);
+    // git runs up to 60 s and the walk up to 30 s: both fit with margin.
+    expect(m.deadline_secs).toBeGreaterThanOrEqual(60 + 30 + 20);
   });
 });
 

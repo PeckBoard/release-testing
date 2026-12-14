@@ -4,11 +4,20 @@
 // tools and the refused planner-session start.
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { hostCalls } from "./fakeHost";
+import { hostCalls, setHandlers } from "./fakeHost";
 import { PLANNER, TARGET_SHA, BASE_SHA, callTool, get, ok, refused, seedRun } from "./seed";
 import { dispatch } from "../src/lib";
 import { API } from "../src/http";
-import { parseBranches, parseLog, parseWorktrees, assertPlainRef, assertPathInside, WALK } from "../src/git";
+import {
+  parseBranches,
+  parseLog,
+  parseWorktrees,
+  assertPlainRef,
+  assertPathInside,
+  discoverRepos,
+  parseWalk,
+  walkArgs,
+} from "../src/git";
 import { pickDefaultModel } from "../src/runs";
 import { systemPrompt } from "../src/prompt";
 
@@ -130,13 +139,15 @@ function install(overrides: Record<string, (input: any) => unknown> = {}) {
           { id: "claude:claude-fable-5-2", display_name: "Fable", provider: "claude", account_id: null, thinking: true, tier: 9 },
         ],
       }),
-      peckboard_exec: ({ command, args }: any) => {
-        if (command === "node") {
-          expect(args[0]).toBe("-e");
-          return okOut(JSON.stringify(args[1 + 1] === ROOT ? [ROOT, NESTED] : []));
+      peckboard_exec: ({ command, args, cwd }: any) => {
+        if (command === "find") {
+          expect(args[0]).toBe("-H");
+          expect(cwd).toBe(args[1]);
+          return okOut(args[1] === ROOT ? `${ROOT}/.git\n${NESTED}/.git\n` : "");
         }
         expect(command).toBe("git");
         expect(args[0]).toBe("-C");
+        expect(cwd).toBe(args[1]);
         return fakeGit(args[1], args.slice(2));
       },
       peckboard_orchestrate_create_session: (input: any) => {
@@ -204,35 +215,71 @@ describe("git output parsers", () => {
     ]);
   });
 
-  it("the repository walk script parses as JavaScript", () => {
-    expect(() => new Function(WALK.replace("process.argv[1]", "'/'").replace(/walk\(root,0\);.*$/, ""))).not.toThrow();
+  it("parses the find walk: a .git directory once, a .git file twice in a row, nothing too deep or outside", () => {
+    const out = [
+      `${ROOT}/.git`,
+      `${ROOT}/svc/.git`,
+      `${ROOT}/lib/sub/.git`,
+      `${ROOT}/lib/sub/.git`,
+      `${ROOT}/a/b/c/.git`,
+      `${ROOT}/a/b/c/d/.git`,
+      "/elsewhere/.git",
+      `${ROOT}/wt/.git`,
+      `${ROOT}/wt/.git`,
+      "",
+    ].join("\n");
+    expect(parseWalk(out, ROOT)).toEqual({
+      dirs: [ROOT, `${ROOT}/svc`, `${ROOT}/a/b/c`],
+      gitfiles: [`${ROOT}/lib/sub`, `${ROOT}/wt`],
+    });
+    // Prints each .git directory once and each .git file twice; never
+    // descends into hidden directories or the skipped names.
+    const args = walkArgs(ROOT);
+    expect(args.slice(0, 6)).toEqual(["-H", ROOT, "-mindepth", "1", "-maxdepth", "4"]);
+    expect(args.join(" ")).toContain("-name .git -type f -print -print");
+    for (const n of [".*", "node_modules", "target", "release-testing-worktrees"]) expect(args).toContain(n);
   });
 
-  it("the repository walk finds nested repos, keeps a linked-worktree folder, skips linked worktrees and node_modules", async () => {
+  it("the repository walk (real find and git) finds nested repos and submodules, keeps a linked-worktree folder, skips linked worktrees, hidden, skipped and too-deep directories", async () => {
     const fs = await import("node:fs");
     const os = await import("node:os");
     const path = await import("node:path");
-    const { execFileSync } = await import("node:child_process");
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rt-walk-"));
+    const { execFileSync, spawnSync } = await import("node:child_process");
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rt-walk-")));
+    const g = (...a: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], {
+        stdio: "pipe",
+      });
     try {
-      const mk = (rel: string, gitFile?: string) => {
-        const d = path.join(tmp, rel);
-        fs.mkdirSync(d, { recursive: true });
-        if (gitFile === undefined) fs.mkdirSync(path.join(d, ".git"));
-        else fs.writeFileSync(path.join(d, ".git"), gitFile);
-        return d;
-      };
+      const main = path.join(tmp, "main");
+      const at = (rel: string) => path.join(tmp, "root", rel);
+      g("init", "-q", main);
+      g("-C", main, "commit", "-q", "--allow-empty", "-m", "init");
       // The folder itself is a linked worktree (gitfile), with a nested repo,
-      // a submodule, a linked worktree below it and a repo in node_modules.
-      const root = mk("root", "gitdir: /x/repo/.git/worktrees/root\n");
-      const nested = mk("root/svc");
-      const sub = mk("root/lib/sub", "gitdir: ../../.git/modules/sub\n");
-      mk("root/wt", "gitdir: /x/repo/.git/worktrees/wt\n");
-      mk("root/wt/inner");
-      mk("root/node_modules/pkg");
-      mk("root/a/b/c/too-deep");
-      const out = JSON.parse(execFileSync(process.execPath, ["-e", WALK, root], { encoding: "utf8" }));
-      expect(out.sort()).toEqual([root, sub, nested].sort());
+      // a submodule-style gitfile (git dir under .git/modules), a linked
+      // worktree with a repo inside it, a repo in node_modules, a hidden one
+      // and one too deep.
+      const root = path.join(tmp, "root");
+      g("-C", main, "worktree", "add", "-q", "--detach", root);
+      g("init", "-q", at("svc"));
+      fs.mkdirSync(path.join(main, ".git", "modules"), { recursive: true });
+      g("init", "-q", "--separate-git-dir", path.join(main, ".git", "modules", "sub"), at("lib/sub"));
+      g("init", "-q", at("a/b/ok"));
+      g("-C", main, "worktree", "add", "-q", "--detach", at("wt"));
+      g("init", "-q", at("wt/inner"));
+      g("init", "-q", at("node_modules/pkg"));
+      g("init", "-q", at(".hidden/r"));
+      g("init", "-q", at("a/b/c/too-deep"));
+      setHandlers({
+        peckboard_exec: ({ command, args, cwd }: any) => {
+          const r = spawnSync(command, args, { cwd, encoding: "utf8" });
+          return { exit_code: r.status, stdout: r.stdout, stderr: r.stderr };
+        },
+      });
+      const repos = discoverRepos(root).map((r) => r.name);
+      expect(repos).toEqual([".", "a/b/ok", "lib/sub", "svc"]);
+      const programs = new Set(hostCalls.map((c) => c.input.command));
+      expect(programs).toEqual(new Set(["find", "git"]));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

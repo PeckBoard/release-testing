@@ -56,15 +56,20 @@ describe("handle", () => {
   });
 });
 
-describe("git through exec with -C <absolute path>", () => {
-  it("options: the node walk and git run with the folder's absolute path", () => {
+describe("git through exec with -C <absolute path> and cwd", () => {
+  it("options: the find walk and git run in the folder's absolute path", () => {
     seedRun(
       {},
       {
         peckboard_list_folders: () => ({ folders: [{ id: "f1", name: "shop", path: ROOT }] }),
-        peckboard_exec: ({ command, args }: any) => {
-          if (command === "node") return { exit_code: 0, stdout: JSON.stringify([ROOT]), stderr: "" };
+        peckboard_exec: ({ command, args, cwd }: any) => {
+          if (command === "find") {
+            expect(args.slice(0, 2)).toEqual(["-H", ROOT]);
+            expect(cwd).toBe(ROOT);
+            return { exit_code: 0, stdout: `${ROOT}/.git\n`, stderr: "" };
+          }
           expect(args.slice(0, 2)).toEqual(["-C", ROOT]);
+          expect(cwd).toBe(ROOT);
           if (args[2] === "worktree")
             return {
               exit_code: 0,
@@ -89,16 +94,16 @@ describe("git through exec with -C <absolute path>", () => {
     expect(r.json.default_branch).toBe("main");
     expect(r.json.commits[0].sha).toBe(TARGET_SHA);
     const programs = hostCalls.filter((c) => c.name === "peckboard_exec").map((c) => c.input.command);
-    expect(new Set(programs)).toEqual(new Set(["node", "git"]));
+    expect(new Set(programs)).toEqual(new Set(["find", "git"]));
   });
 
-  it("a denied node walk falls back to git rev-parse --show-toplevel", () => {
+  it("a denied find walk falls back to git rev-parse --show-toplevel", () => {
     seedRun(
       {},
       {
         peckboard_list_folders: () => ({ folders: [{ id: "f1", name: "shop", path: ROOT }] }),
         peckboard_exec: ({ command, args }: any) => {
-          if (command === "node") throw new Error("denied: program 'node' is not granted");
+          if (command === "find") throw new Error("denied: program 'find' is not granted");
           if (args[2] === "rev-parse") return { exit_code: 0, stdout: `${ROOT}\n`, stderr: "" };
           if (args[2] === "worktree")
             return { exit_code: 0, stdout: `worktree ${ROOT}\nHEAD ${BASE_SHA}\nbranch refs/heads/main\n`, stderr: "" };
@@ -130,6 +135,25 @@ describe("git through exec with -C <absolute path>", () => {
     expect(s.status).toBe(400);
     expect(s.json.error).toMatch(/^denied: capability 'exec'/);
     expect(hostCalls.some((c) => c.name === "peckboard_orchestrate_create_session")).toBe(false);
+  });
+
+  it("a folder outside the granted read path: core's working-directory denial is the answer", () => {
+    const msg = `denied: working directory: path '/srv/shop' (resolved '/srv/shop') is outside the granted read prefixes`;
+    seedRun(
+      {},
+      {
+        peckboard_list_folders: () => ({ folders: [{ id: "f1", name: "shop", path: "/srv/shop" }] }),
+        peckboard_exec: ({ cwd }: any) => {
+          expect(cwd).toBe("/srv/shop");
+          throw new Error(msg);
+        },
+      },
+    );
+    const r = authed("GET", "options", undefined, "folder_id=f1");
+    expect(r.status).toBe(400);
+    expect(r.json.error).toContain("outside the granted read prefixes");
+    const execs = hostCalls.filter((c) => c.name === "peckboard_exec").map((c) => c.input.command);
+    expect(execs).toEqual(["find", "git"]);
   });
 });
 

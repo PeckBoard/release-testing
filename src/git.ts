@@ -1,13 +1,15 @@
 // Read-only git for the New Run form and the start flow (PLAN.md, HTTP Routes:
 // `GET options`, `POST start`). Every command goes through `peckboard_exec`
-// as `git -C <absolute path> …`: the page is global, so core runs it in its
-// scratch directory and `-C` points it at the repository. Refs and paths are
-// validated first and passed as their own argv items (never a shell), refs
-// after `--end-of-options` so a value can never be read as an option.
+// as `git -C <absolute path> …` with `cwd` = that same path: the page is
+// global (no folder scope), so `cwd` names the directory core must let the
+// program read (inside the granted read path; checked and audited by core)
+// and `-C` points git at it. Refs and paths are validated first and passed
+// as their own argv items (never a shell), refs after `--end-of-options` so a
+// value can never be read as an option.
 //
-// Nested repositories are found with a bounded directory walk in `node -e`
-// (git cannot list directories): at most 3 levels below the folder, skipping
-// node_modules, target, hidden directories and linked worktrees.
+// Nested repositories are found with a bounded `find` (git cannot list
+// directories): at most 3 levels below the folder, skipping node_modules,
+// target, hidden directories and linked worktrees.
 
 import { type Folder, exec, listFolders } from "./host";
 
@@ -74,7 +76,7 @@ export interface GitOut {
 }
 
 export function git(dir: string, args: string[]): GitOut {
-  const r = exec("git", ["-C", dir, ...args], 60);
+  const r = exec("git", ["-C", dir, ...args], 60, dir);
   return { code: r?.exit_code ?? null, stdout: String(r?.stdout ?? ""), stderr: String(r?.stderr ?? "") };
 }
 
@@ -166,29 +168,105 @@ export function parseLog(out: string): Commit[] {
 
 // ── Repository discovery ────────────────────────────────────────────────────
 
-/// The bounded walk, run as `node -e WALK <root>`. Prints a JSON array of
-/// repository paths (directories whose `.git` is a directory, or a submodule
-/// gitfile, and the folder itself whenever it has a `.git`, so a folder that
-/// is a linked worktree is still offered). Other linked worktrees (gitfiles
-/// below the folder) are skipped with everything below them.
-export const WALK = [
-  "const fs=require('fs'),p=require('path');",
-  "const root=process.argv[1],MAX=3,SKIP=new Set(['node_modules','target','release-testing-worktrees']);",
-  "const out=[];let seen=0;",
-  "function walk(d,depth){",
-  " if(++seen>4000)return;",
-  " let ents;try{ents=fs.readdirSync(d,{withFileTypes:true})}catch(e){return}",
-  " const g=ents.find(e=>e.name==='.git');",
-  " if(g){",
-  "  if(g.isDirectory()||d===root)out.push(d);",
-  "  else if(g.isFile()){let t='';try{t=fs.readFileSync(p.join(d,'.git'),'utf8')}catch(e){}",
-  "   if(/[\\\\/]modules[\\\\/]/.test(t))out.push(d);else return;}",
-  " }",
-  " if(depth>=MAX)return;",
-  " for(const e of ents){if(!e.isDirectory()||e.name.startsWith('.')||SKIP.has(e.name))continue;walk(p.join(d,e.name),depth+1)}",
-  "}",
-  "walk(root,0);process.stdout.write(JSON.stringify(out));",
-].join("\n");
+/// Directories below the folder that are never walked (besides hidden ones).
+export const WALK_SKIP = ["node_modules", "target", "release-testing-worktrees"];
+/// How deep the walk goes: `.git` entries of directories at most this many
+/// levels below the folder.
+export const WALK_MAX_DEPTH = 3;
+
+/// `find` arguments listing every `.git` entry of the folder and of the
+/// directories at most WALK_MAX_DEPTH levels below it, never descending into
+/// hidden directories (`.git` included) or WALK_SKIP. A `.git` directory is
+/// printed once, a `.git` file (submodule or linked worktree) twice in a row,
+/// so the output says which is which without `-printf` (not in BSD find).
+/// `-H` follows the folder itself when it is a symlink.
+export function walkArgs(root: string): string[] {
+  const skip = WALK_SKIP.flatMap((n) => ["-o", "-name", n]);
+  return [
+    "-H",
+    root,
+    "-mindepth",
+    "1",
+    "-maxdepth",
+    String(WALK_MAX_DEPTH + 1),
+    "(",
+    "-name",
+    ".git",
+    "-type",
+    "d",
+    "-prune",
+    "-print",
+    ")",
+    "-o",
+    "(",
+    "-name",
+    ".git",
+    "-type",
+    "f",
+    "-print",
+    "-print",
+    ")",
+    "-o",
+    "(",
+    "-type",
+    "d",
+    "(",
+    "-name",
+    ".*",
+    ...skip,
+    ")",
+    "-prune",
+    ")",
+  ];
+}
+
+/// Parse `find walkArgs(root)` output: the directories holding a `.git`
+/// directory and those holding a `.git` file (a line printed twice in a
+/// row). Lines outside the folder or deeper than the walk are dropped.
+export function parseWalk(out: string, root: string): { dirs: string[]; gitfiles: string[] } {
+  const lines = out.split("\n").filter((l) => l.length > 0);
+  const dirs: string[] = [];
+  const gitfiles: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const file = lines[i + 1] === line;
+    if (file) i++;
+    if (!line.endsWith("/.git")) continue;
+    const d = line.slice(0, -"/.git".length) || "/";
+    if (!isInside(d, root)) continue;
+    const rel = relName(d, root);
+    if (rel !== "." && rel.split("/").length > WALK_MAX_DEPTH) continue;
+    (file ? gitfiles : dirs).push(d);
+  }
+  return { dirs, gitfiles };
+}
+
+/// A `.git` file belongs to a submodule when its git directory lies under a
+/// `modules` directory; otherwise it is a linked worktree (or broken).
+function isSubmodule(dir: string): boolean {
+  const r = git(dir, ["rev-parse", "--absolute-git-dir"]);
+  return r.code === 0 && /[\\/]modules[\\/]/.test(r.stdout.trim());
+}
+
+/// The bounded walk: repository paths (directories whose `.git` is a
+/// directory, or a submodule gitfile, and the folder itself whenever it has
+/// a `.git`, so a folder that is a linked worktree is still offered). Other
+/// linked worktrees (gitfiles below the folder) are skipped with everything
+/// below them. Null when `find` failed (not granted, not found).
+export function walkRepos(root: string): string[] | null {
+  const r = exec("find", walkArgs(root), 30, root);
+  // find exits 1 when it could not read some directory; what it printed
+  // still stands (the old walk skipped unreadable directories too).
+  if (r?.exit_code !== 0 && r?.exit_code !== 1) return null;
+  const { dirs, gitfiles } = parseWalk(String(r.stdout ?? ""), root);
+  const out = [...dirs];
+  const linked: string[] = [];
+  for (const d of gitfiles) {
+    if (d === root || isSubmodule(d)) out.push(d);
+    else linked.push(d);
+  }
+  return out.filter((p) => !linked.some((w) => isInside(p, w)));
+}
 
 export interface Repo {
   path: string;
@@ -205,16 +283,12 @@ export function relName(path: string, root: string): string {
 export function discoverRepos(folderPath: string): Repo[] {
   let paths: string[] = [];
   try {
-    const r = exec("node", ["-e", WALK, folderPath], 30);
-    if (r?.exit_code === 0) {
-      const parsed = JSON.parse(String(r.stdout || "[]"));
-      if (Array.isArray(parsed)) paths = parsed.filter((x) => typeof x === "string");
-    }
+    paths = walkRepos(folderPath) ?? [];
   } catch (_e) {
     paths = [];
   }
   if (!paths.length) {
-    // No node, or the walk failed: offer the folder itself when it is a
+    // No find, or the walk failed: offer the folder itself when it is a
     // repository's top level.
     const top = git(folderPath, ["rev-parse", "--show-toplevel"]);
     if (top.code === 0 && top.stdout.trim() === folderPath) paths = [folderPath];
