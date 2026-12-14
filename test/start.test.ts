@@ -15,6 +15,7 @@ import {
   assertPlainRef,
   assertPathInside,
   discoverRepos,
+  requireFolder,
   parseWalk,
   walkArgs,
 } from "../src/git";
@@ -139,15 +140,20 @@ function install(overrides: Record<string, (input: any) => unknown> = {}) {
           { id: "claude:claude-fable-5-2", display_name: "Fable", provider: "claude", account_id: null, thinking: true, tier: 9 },
         ],
       }),
-      peckboard_exec: ({ command, args, cwd }: any) => {
+      peckboard_exec: ({ command, args, cwd, folder_id }: any) => {
+        // Every program runs in the chosen Peckboard folder (exec-folders);
+        // the path git reads lies inside it.
+        expect(cwd).toBeUndefined();
+        const folder = ({ f1: ROOT, f2: "/work/empty" } as Record<string, string>)[folder_id];
+        expect(folder).toBeDefined();
         if (command === "find") {
           expect(args[0]).toBe("-H");
-          expect(cwd).toBe(args[1]);
+          expect(args[1]).toBe(folder);
           return okOut(args[1] === ROOT ? `${ROOT}/.git\n${NESTED}/.git\n` : "");
         }
         expect(command).toBe("git");
         expect(args[0]).toBe("-C");
-        expect(cwd).toBe(args[1]);
+        expect(args[1] === folder || args[1].startsWith(folder + "/")).toBe(true);
         return fakeGit(args[1], args.slice(2));
       },
       peckboard_orchestrate_create_session: (input: any) => {
@@ -271,14 +277,20 @@ describe("git output parsers", () => {
       g("init", "-q", at(".hidden/r"));
       g("init", "-q", at("a/b/c/too-deep"));
       setHandlers({
-        peckboard_exec: ({ command, args, cwd }: any) => {
-          const r = spawnSync(command, args, { cwd, encoding: "utf8" });
+        peckboard_list_folders: () => ({ folders: [{ id: "rt", name: "root", path: root }] }),
+        peckboard_exec: ({ command, args, folder_id }: any) => {
+          // Core runs the program in the named folder.
+          expect(folder_id).toBe("rt");
+          const r = spawnSync(command, args, { cwd: root, encoding: "utf8" });
           return { exit_code: r.status, stdout: r.stdout, stderr: r.stderr };
         },
       });
+      requireFolder("rt");
       const repos = discoverRepos(root).map((r) => r.name);
       expect(repos).toEqual([".", "a/b/ok", "lib/sub", "svc"]);
-      const programs = new Set(hostCalls.map((c) => c.input.command));
+      const programs = new Set(
+        hostCalls.filter((c) => c.name === "peckboard_exec").map((c) => c.input.command),
+      );
       expect(programs).toEqual(new Set(["find", "git"]));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

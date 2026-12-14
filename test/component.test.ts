@@ -56,20 +56,20 @@ describe("handle", () => {
   });
 });
 
-describe("git through exec with -C <absolute path> and cwd", () => {
-  it("options: the find walk and git run in the folder's absolute path", () => {
+describe("git through exec with -C <absolute path> in the folder (folder_id)", () => {
+  it("options: the find walk and git run in the chosen Peckboard folder", () => {
     seedRun(
       {},
       {
         peckboard_list_folders: () => ({ folders: [{ id: "f1", name: "shop", path: ROOT }] }),
-        peckboard_exec: ({ command, args, cwd }: any) => {
+        peckboard_exec: ({ command, args, cwd, folder_id }: any) => {
+          expect(cwd).toBeUndefined();
+          expect(folder_id).toBe("f1");
           if (command === "find") {
             expect(args.slice(0, 2)).toEqual(["-H", ROOT]);
-            expect(cwd).toBe(ROOT);
             return { exit_code: 0, stdout: `${ROOT}/.git\n`, stderr: "" };
           }
           expect(args.slice(0, 2)).toEqual(["-C", ROOT]);
-          expect(cwd).toBe(ROOT);
           if (args[2] === "worktree")
             return {
               exit_code: 0,
@@ -136,22 +136,21 @@ describe("git through exec with -C <absolute path> and cwd", () => {
     expect(s.json.error).toMatch(/^denied: capability 'exec'/);
     expect(hostCalls.some((c) => c.name === "peckboard_orchestrate_create_session")).toBe(false);
   });
-
-  it("a folder outside the granted read path: core's working-directory denial is the answer", () => {
-    const msg = `denied: working directory: path '/srv/shop' (resolved '/srv/shop') is outside the granted read prefixes`;
+  it("without exec-folders: core's denial is the answer", () => {
+    const msg = `denied: folder_id 'f1' needs capability 'exec-folders', which is not granted`;
     seedRun(
       {},
       {
         peckboard_list_folders: () => ({ folders: [{ id: "f1", name: "shop", path: "/srv/shop" }] }),
-        peckboard_exec: ({ cwd }: any) => {
-          expect(cwd).toBe("/srv/shop");
+        peckboard_exec: ({ folder_id }: any) => {
+          expect(folder_id).toBe("f1");
           throw new Error(msg);
         },
       },
     );
     const r = authed("GET", "options", undefined, "folder_id=f1");
     expect(r.status).toBe(400);
-    expect(r.json.error).toContain("outside the granted read prefixes");
+    expect(r.json.error).toContain("needs capability 'exec-folders'");
     const execs = hostCalls.filter((c) => c.name === "peckboard_exec").map((c) => c.input.command);
     expect(execs).toEqual(["find", "git"]);
   });

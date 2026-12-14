@@ -1,11 +1,12 @@
 // Read-only git for the New Run form and the start flow (PLAN.md, HTTP Routes:
 // `GET options`, `POST start`). Every command goes through `peckboard_exec`
-// as `git -C <absolute path> …` with `cwd` = that same path: the page is
-// global (no folder scope), so `cwd` names the directory core must let the
-// program read (inside the granted read path; checked and audited by core)
-// and `-C` points git at it. Refs and paths are validated first and passed
-// as their own argv items (never a shell), refs after `--end-of-options` so a
-// value can never be read as an option.
+// as `git -C <absolute path> …` in the chosen Peckboard folder (`folder_id`,
+// capability `exec-folders`): the page is global (no folder scope), so core
+// runs the program with that folder as its working directory and read root
+// (checked and audited by core), and `-C` points git at the repository or
+// worktree inside it. Refs and paths are validated first and passed as their
+// own argv items (never a shell), refs after `--end-of-options` so a value
+// can never be read as an option.
 //
 // Nested repositories are found with a bounded `find` (git cannot list
 // directories): at most 3 levels below the folder, skipping node_modules,
@@ -75,8 +76,19 @@ export interface GitOut {
   stderr: string;
 }
 
+/// The Peckboard folder programs run in: set by [`requireFolder`], which
+/// starts every flow that runs git or find (the options form and a run's
+/// start). Every path those flows pass lies inside it (`assertPathInside`).
+/// Host calls are synchronous, so one flow never sees another's folder.
+let execFolder: string | null = null;
+
+function folderForExec(): string {
+  if (!execFolder) throw new Error("no folder chosen: pick a folder first");
+  return execFolder;
+}
+
 export function git(dir: string, args: string[]): GitOut {
-  const r = exec("git", ["-C", dir, ...args], 60, dir);
+  const r = exec("git", ["-C", dir, ...args], 60, folderForExec());
   return { code: r?.exit_code ?? null, stdout: String(r?.stdout ?? ""), stderr: String(r?.stderr ?? "") };
 }
 
@@ -254,7 +266,7 @@ function isSubmodule(dir: string): boolean {
 /// linked worktrees (gitfiles below the folder) are skipped with everything
 /// below them. Null when `find` failed (not granted, not found).
 export function walkRepos(root: string): string[] | null {
-  const r = exec("find", walkArgs(root), 30, root);
+  const r = exec("find", walkArgs(root), 30, folderForExec());
   // find exits 1 when it could not read some directory; what it printed
   // still stands (the old walk skipped unreadable directories too).
   if (r?.exit_code !== 0 && r?.exit_code !== 1) return null;
@@ -374,6 +386,7 @@ export function requireFolder(folderId: unknown): Folder {
           : ""),
     );
   }
+  execFolder = folder.id;
   return folder;
 }
 

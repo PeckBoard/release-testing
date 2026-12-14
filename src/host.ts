@@ -58,10 +58,10 @@ export function listModels(): ModelChoice[] {
 
 // ── Commands (capability `exec`, programs `git` and `find`) ─────────────────
 // Argv only, no shell. From a page request on this global sidebar page there
-// is no folder scope, so every program runs with `cwd` = the folder or
-// repository it reads (inside the granted read path `~`, which core checks
-// and audits) and git is also pointed at it with `-C <absolute path>`. A
-// folder outside the home directory is refused — see the port notes.
+// is no folder scope, so every program runs in the Peckboard folder the run
+// is for (`folder_id`, capability `exec-folders`): core makes that folder
+// the working directory and lets the program read it (not write it), and
+// git is pointed at the repository inside it with `-C <absolute path>`.
 
 export interface ExecResult {
   exit_code: number | null;
@@ -72,13 +72,13 @@ export interface ExecResult {
   timed_out: boolean;
 }
 
-/// Run `command` with `args`. `cwd` (absolute) must lie inside the granted
-/// read path (`~`): core refuses, and audits, a working directory outside it,
-/// and `/` or the home directory itself.
-export function exec(command: string, args: string[], timeoutSecs?: number, cwd?: string): ExecResult {
+/// Run `command` with `args` in the Peckboard folder `folderId` (capability
+/// `exec-folders`): core refuses, and audits, the call without that
+/// capability; an unknown folder id is an error.
+export function exec(command: string, args: string[], timeoutSecs?: number, folderId?: string): ExecResult {
   const input: Record<string, unknown> = { command, args };
   if (timeoutSecs !== undefined) input.timeout_secs = timeoutSecs;
-  if (cwd !== undefined) input.cwd = cwd;
+  if (folderId !== undefined) input.folder_id = folderId;
   return hostCall("peckboard_exec", input) as ExecResult;
 }
 
