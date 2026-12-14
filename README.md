@@ -38,7 +38,7 @@ reads **Not ready** with the reasons.
 
 ## Build
 
-A Peckboard component (component SDK `plugin-sdk-v1.0.0-rc.2`, QuickJS
+A Peckboard component (component SDK `plugin-sdk-v1.0.0-rc.3`, QuickJS
 backend); needs Peckboard 0.2 or later.
 
 ```bash
